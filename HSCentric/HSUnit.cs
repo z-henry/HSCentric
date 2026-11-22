@@ -447,15 +447,37 @@ namespace HSCentric
 			Out.Debug(string.Format("[{0}] 记录炉石日志路径 {1}", ID, m_hsLogFileDir));
 
 			//最小化窗口
-			Process proc = Process.GetProcessById(m_pid);
-			while (proc.MainWindowHandle == IntPtr.Zero)
+			try
 			{
-				Thread.Sleep(100);
-				proc.Refresh();
+				using (Process proc = Process.GetProcessById(pid))
+				{
+					IntPtr hWnd;
+					while (true)
+					{
+						if (pid != m_pid || proc.HasExited)
+							return;
+
+						hWnd = proc.MainWindowHandle;
+						if (hWnd != IntPtr.Zero)
+							break;
+
+						Thread.Sleep(100);
+						proc.Refresh();
+					}
+					const int SW_MINIMIZE = 6;
+					ShowWindow(hWnd, SW_MINIMIZE);
+				}
 			}
-			const int SW_MINIMIZE = 6;
-			IntPtr hWnd = proc.MainWindowHandle;
-			ShowWindow(hWnd, SW_MINIMIZE);
+			catch (ArgumentException)
+			{
+				// 查找 PID 时进程已退出。
+				return;
+			}
+			catch (InvalidOperationException)
+			{
+				// 进程可能在检查存活后、读取窗口句柄前退出。
+				return;
+			}
 			Out.Debug(string.Format("[{0}] 最小化窗口", ID));
 
 			//升级
