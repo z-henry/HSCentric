@@ -44,6 +44,20 @@ namespace HSCentric
 	}
 	public class HSUnitElement : System.Configuration.ConfigurationElement
 	{
+		[ConfigurationProperty("pause_kind", IsRequired = false, DefaultValue = PauseKind.None)]
+		public PauseKind Pause
+		{
+			get { return (PauseKind)this["pause_kind"]; }
+			set { this["pause_kind"] = value; }
+		}
+
+		[ConfigurationProperty("pause_until_utc", IsRequired = false, DefaultValue = "")]
+		public string PauseUntilUtc
+		{
+			get { return (string)this["pause_until_utc"]; }
+			set { this["pause_until_utc"] = value; }
+		}
+
 		[ConfigurationProperty("daily_stats", IsRequired = false, DefaultValue = "")]
 		public string DailyStats
 		{

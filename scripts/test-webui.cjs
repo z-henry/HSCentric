@@ -14,6 +14,45 @@ async function api(route, method = 'GET', body, expected = 200, headers = {}) {
 }
 const task = (start, stop, mode = '一条龙') => ({ mode, start, stop, teamName: '测试队伍', strategyName: 'PVE策略', map: '2-5', numCore: 2, numTotal: 6, scale: true, refreshQuest: true, claimAchievement: true, claimReward: true });
 const account = (id, port, tasks) => ({ id, enable: false, hsPath: 'D:\\Hearthstone\\Hearthstone.exe', hbPath: '', hsModPort: port, token: 'synthetic-test-token', switchTask: false, tasks });
+async function checkLogLevels(browser) {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  // Only the log endpoint is synthetic. Keep the real polling, controls and browser download.
+  const events = [];
+  const add = (level, message) => events.push({ id: events.length + 1, time: new Date().toISOString(), level, message });
+  add('Info', '[A] 暂停8小时至：2026-12-29 08:00:00');
+  add('Debug', '[A] 记录炉石日志路径');
+  await page.route(/\/api\/logs\?/, route => {
+    const after = Number(new URL(route.request().url()).searchParams.get('after'));
+    return route.fulfill({ json: events.filter(e => e.id > after) });
+  });
+  await page.goto(base);
+  const filter = page.locator('#log-filter'), lines = page.locator('#log-lines .log-line');
+  const download = page.locator('#log-download');
+  await lines.first().waitFor();
+  check('normal is the default and hides debug', await filter.inputValue() === 'normal' && await lines.count() === 1);
+  await filter.selectOption('Error');
+  check('empty error view disables export', await page.locator('#log-lines .log-empty').isVisible() && await download.isDisabled());
+  await page.locator('#log-pause').click();
+  add('Error', '[B] 无法通过暴雪战网服务进行登录');
+  add('Info', '[A] 检测到封禁（ERROR_GAME_ACCOUNT_SUSPENDED），暂停24小时至：2026-12-29 00:00:00');
+  add('Info', '[B] 已恢复启用');
+  add('Debug', '[B] 更新经验效率');
+  await lines.nth(1).waitFor();
+  check('polling preserves error filter and includes confirmed suspensions while scrolling is paused',
+    await lines.count() === 2 && await page.locator('#log-lines .log-error').count() === 2 &&
+    (await page.locator('#log-status').textContent()).includes('2 / 6'));
+  const file = page.waitForEvent('download');
+  await download.click();
+  const exported = fs.readFileSync(await (await file).path(), 'utf8');
+  check('download matches the visible ordered error records and levels', exported === events.slice(2, 4)
+    .map(e => `${e.time} [Error] ${e.message}`).join('\r\n'));
+  await filter.selectOption('normal');
+  check('normal includes info and errors in the original order',
+    (await lines.locator('span:last-child').allTextContents()).join('|') === events.filter(e => e.level !== 'Debug').map(e => e.message).join('|'));
+  await filter.selectOption('all');
+  check('all includes buffered debug events without refetching', await lines.count() === 6);
+  await page.close();
+}
 (async () => {
   const state = await api('/state'); check('test host is in safe mode', state.safeMode);
   check('test config starts empty', state.accounts.length === 0);
@@ -48,6 +87,11 @@ const account = (id, port, tasks) => ({ id, enable: false, hsPath: 'D:\\Hearthst
   check('enable action reaches the real model', (await api(route)).enable);
   await api(route + '/actions', 'POST', { action: 'pause' });
   check('pause action disables account', !(await api(route)).enable);
+  const paused = (await api('/state')).accounts[0];
+  check('manual pause has its own status and an eight-hour deadline', paused.status === '暂停' &&
+    paused.pauseKind === 'manual' && Math.abs(Date.parse(paused.pauseUntil) - Date.now() - 8 * 3600000) < 10000);
+  await api(route, 'PUT', await api(route));
+  check('editing a paused account preserves its deadline', (await api('/state')).accounts[0].pauseUntil === paused.pauseUntil);
   await api(route + '/actions', 'POST', { action: 'reset-xp' });
   check('safe mode blocks process launch and accepts configuration operations', true);
   await api('/accounts', 'POST', account('测试账号 · 收菜', 58742, [task('08:00', '18:00', '挂机收菜')]));
@@ -55,10 +99,18 @@ const account = (id, port, tasks) => ({ id, enable: false, hsPath: 'D:\\Hearthst
   await api('/accounts/' + encodeURIComponent(third.id) + '/actions', 'POST', { action: 'enable' });
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  await checkLogLevels(browser);
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !m.text().includes('404')) errors.push(m.text()); });
   await page.goto(base); await page.getByText('后端已连接', { exact: true }).waitFor();
   check('three real accounts rendered', await page.locator('#account-rows tr').count() === 3);
+  await page.locator('#filter').selectOption('manual');
+  check('manual pause filter only shows paused accounts', await page.locator('#account-rows tr').count() === 1 &&
+    await page.locator('#account-rows .state.manual').textContent() === '暂停');
+  await page.locator('#filter').selectOption('disabled');
+  check('disabled filter excludes paused accounts', await page.locator('#account-rows tr').count() === 1 &&
+    await page.locator('#account-rows .state.off').textContent() === '已停用');
+  await page.locator('#filter').selectOption('all');
   await page.locator('[data-account="测试账号 · 收菜"] td').first().click();
   await page.locator('#account-detail h2').filter({ hasText: '测试账号 · 收菜' }).waitFor();
   await page.getByRole('button', { name: '编辑配置', exact: true }).click();

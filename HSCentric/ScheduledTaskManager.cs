@@ -34,7 +34,7 @@ namespace HSCentric
 			if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Task id cannot be null or whitespace.", nameof(id));
 			if (callback == null) throw new ArgumentNullException(nameof(callback));
 
-			TimeSpan dueTime = time - DateTime.Now;
+			TimeSpan dueTime = time - (time.Kind == DateTimeKind.Utc ? DateTime.UtcNow : DateTime.Now);
 			if (dueTime < TimeSpan.Zero)
 			{
 				dueTime = TimeSpan.Zero;
@@ -68,7 +68,8 @@ namespace HSCentric
 						lock (_lock)
 						{
 							timer.Dispose();
-							_timers.Remove(id);
+							if (_timers.TryGetValue(id, out var current) && current == timer)
+								_timers.Remove(id);
 						}
 					}
 				}, null, dueTime, Timeout.InfiniteTimeSpan);

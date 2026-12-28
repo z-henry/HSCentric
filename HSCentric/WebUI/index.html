@@ -23,7 +23,7 @@
     <div class="workspace">
       <section class="accounts-section" id="accounts" aria-labelledby="accounts-title">
         <div class="section-heading"><h2 id="accounts-title">账号 <span id="account-count" class="count">—</span></h2><button class="primary" id="add-account">添加账号</button></div>
-        <div class="list-toolbar"><label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="查找账号或模式" aria-label="查找账号或模式"></label><select id="filter" aria-label="筛选账号状态"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="running">运行中</option></select></div>
+        <div class="list-toolbar"><label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="查找账号或模式" aria-label="查找账号或模式"></label><select id="filter" aria-label="筛选账号状态"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="manual">暂停</option><option value="suspended">封禁</option><option value="disabled">已停用</option><option value="running">运行中</option></select></div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="账号状态表，点击整行展开账号详情"><table><thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">模式</th><th scope="col">时间段</th><th scope="col" class="numeric">战令</th><th scope="col" class="numeric">经验效率 <button type="button" class="rate-help" aria-label="经验效率说明：今日每小时经验，对战加任务加其他" title="今日经验效率：对战 + 任务 + 其他，单位 XP / 小时。无有效运行时长时显示 —。"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5.5M10 13.5v.5"/></svg></button></th></tr></thead><tbody id="account-rows"></tbody></table></div>
         <div id="list-empty" class="empty" role="status"><div class="empty-rule" aria-hidden="true"></div><h3>正在读取账号</h3><p>连接后端，加载运行配置。</p></div>
         <div class="list-foot"><span id="list-summary">等待数据</span><span id="selection-hint">点击任意一行，展开账号控制与经验统计</span></div>
@@ -46,7 +46,21 @@
       <div class="section-heading"><h3>每日明细</h3><button id="statistics-expand" class="quiet" hidden>展开全部日期</button></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="每日经验统计明细"><table><thead><tr><th scope="col">日期</th><th scope="col" class="numeric">经验增量</th><th scope="col" class="numeric">运行时长</th><th scope="col" class="numeric">效率 / 小时</th><th scope="col" class="numeric">状态</th></tr></thead><tbody id="statistics-rows"></tbody></table></div>
     </section></div></div>
-    <section class="logs-section" aria-labelledby="logs-title"><div class="section-heading"><div class="heading-inline"><h2 id="logs-title">运行记录</h2><span id="log-status" class="muted">最近 500 条</span></div><div class="log-controls"><select id="log-filter" aria-label="筛选日志级别"><option value="all">全部级别</option><option value="Error">仅错误</option><option value="Info">仅信息</option><option value="Debug">仅调试</option></select><button id="log-pause" class="quiet" aria-pressed="false">暂停滚动</button><button id="log-download" class="quiet">导出记录</button></div></div><div class="log-scroll" tabindex="0" role="region" aria-label="运行日志"><ol id="log-lines"><li class="log-empty">等待运行记录。</li></ol></div></section>
+    <section class="logs-section" aria-labelledby="logs-title">
+      <div class="section-heading">
+        <div class="heading-inline"><h2 id="logs-title">运行记录</h2><span id="log-status" class="muted" title="从最近 500 条运行记录中筛选">等待运行记录</span></div>
+        <div class="log-controls">
+          <select id="log-filter" aria-label="筛选日志级别">
+            <option value="normal" selected>常规（信息＋错误）</option>
+            <option value="Error">仅错误</option>
+            <option value="all">全部（含调试）</option>
+          </select>
+          <button id="log-pause" class="quiet" aria-pressed="false">暂停滚动</button>
+          <button id="log-download" class="quiet" title="导出当前筛选结果" disabled>导出记录</button>
+        </div>
+      </div>
+      <div class="log-scroll" tabindex="0" role="region" aria-label="运行日志"><ol id="log-lines"><li class="log-empty">等待运行记录。</li></ol></div>
+    </section>
     <footer><span>HSCentric · 运行编排台</span><span>关闭浏览器后，后端继续调度。</span></footer>
   </main>
   <div id="toast" class="toast" role="status" hidden></div>

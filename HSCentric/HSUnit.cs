@@ -16,6 +16,8 @@ using System.Web.UI.WebControls;
 
 namespace HSCentric
 {
+	public enum PauseKind { None, Manual, Suspended }
+
 	[Serializable]
 	public class HSUnit
 	{
@@ -70,6 +72,17 @@ namespace HSCentric
 			}
 		}
 
+		internal BattleNetLogSession LogSession { get; private set; }
+		internal PauseKind Pause { get; private set; }
+		internal DateTime? PauseUntilUtc { get; private set; }
+
+		internal void PauseUntil(PauseKind reason, DateTime untilUtc)
+		{
+			Enable = false;
+			Pause = reason;
+			PauseUntilUtc = untilUtc;
+		}
+
 		public bool Enable
 		{
 			get { return m_enable; }
@@ -82,6 +95,8 @@ namespace HSCentric
 				}
 
 				m_enable = value;
+				Pause = PauseKind.None;
+				PauseUntilUtc = null;
 				if (!value) LastXPUpdateTime = DateTime.MaxValue;
 
 			}
@@ -416,6 +431,7 @@ namespace HSCentric
 
 		public void KillHS()
 		{
+			LogSession = null;
 			LastXPUpdateTime = DateTime.MaxValue;
 			try
 			{
@@ -519,7 +535,9 @@ namespace HSCentric
 			process.StartInfo.Arguments += " --startmethod:hscentric";
 			string path_record = System.IO.Path.Combine("BepinEX", "Log", m_ID, "gamerecord@" + DateTime.Today.ToString("yyyy-MM-dd") + ".log");
 			process.StartInfo.Arguments += " --matchPath:" + path_record;
+			var session = BattleNetLogSession.BeforeLaunch(this);
 			process.Start();
+			LogSession = session;
 			process.WaitForInputIdle();
 			m_pid = process.Id;
 			m_hsLogFileDir = "";
@@ -1213,6 +1231,5 @@ namespace HSCentric
 
 		private CacheConfig m_cacheConfig = new CacheConfig();
 		private int m_statsMonth = -1;
-		public int m_consecutiveFailureCount = 0;
 	}
 }

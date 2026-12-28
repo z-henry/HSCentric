@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Configuration;
 using System.Data.Odbc;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Management;
 using System.Reflection;
@@ -24,7 +25,8 @@ namespace HSCentric
 		public void Init(Action callbackUpdateHS, bool recoverProcesses = true)
 		{
 			m_callbackUpdateHS = callbackUpdateHS;
-			LoadConfig();
+			// A restored timer may be due while the remaining accounts are still loading.
+			lock (m_lockHS) LoadConfig();
 			if (!recoverProcesses) return;
 			foreach (var process in HSProcess())
 			{
@@ -86,9 +88,6 @@ namespace HSCentric
 				for (int i = 0, ii = m_listHS.Count; i < ii; ++i)
 				{
 					HSUnit hsUnit = m_listHS[i];
-					var basicConfigValue = hsUnit.BasicConfigValue;
-					var currentTask = hsUnit.CurrentTask;
-
 					// 升级的时候关掉所有客户端
 					if (m_waitForUpdateHS == true)
 					{
@@ -109,6 +108,11 @@ namespace HSCentric
 						continue;
 					}
 
+					// Check the last launch before a failed login can be replaced by a new process.
+					if (PauseIfSuspended(hsUnit)) continue;
+
+					var basicConfigValue = hsUnit.BasicConfigValue;
+					var currentTask = hsUnit.CurrentTask;
 					// 不在启用时间段,启动了就干掉
 					if (!hsUnit.IsActive())
 					{
@@ -182,22 +186,12 @@ namespace HSCentric
 					if (!hsUnit.IsActive())
 						continue;
 
-					var hsStatus = hsUnit.ReadHSLog();
-					if (hsStatus == false)
+					if (PauseIfSuspended(hsUnit)) continue;
+					if (hsUnit.ReadHSLog() == false)
 					{
-						Out.Error($"[{hsUnit.ID}] 炉石本体日志异常[{++hsUnit.m_consecutiveFailureCount}]");
+						Out.Error($"[{hsUnit.ID}] 炉石本体日志异常，关闭本次进程");
 						hsUnit.KillHS();
-
-						if (hsUnit.m_consecutiveFailureCount >= 3)
-						{
-							SetPause(hsUnit.ID, 24);
-							hsUnit.m_consecutiveFailureCount = 0;
-						}
-					}
-					else if (hsStatus == true)
-					{
-						//Out.Debug($"[{hsUnit.ID}] 炉石本体日志正常");
-						hsUnit.m_consecutiveFailureCount = 0;
+						continue;
 					}
 
 					if (Common.IsBGMode(hsUnit.CurrentTask.Mode))
@@ -266,19 +260,44 @@ namespace HSCentric
 		{
 			lock (m_lockHS)
 			{
-				m_listHS[index].Enable = false;
-				var memberId = m_listHS[index].ID;
-				Out.Info($"[{memberId}] 暂停{addHour}小时至：{DateTime.Now.AddHours(addHour)}");
-				ScheduledTaskManager.Instance.AddOrUpdateTask(
-					id: $"{m_listHS[index].ID}_pause",
-					time: DateTime.Now.AddHours(addHour),
-					callback: () =>
-					{
-						SetEnable(memberId, true);
-						Out.Info($"[{memberId}] 已恢复启用");
-					}
-				);
+				var unit = m_listHS[index];
+				if (unit.Pause == PauseKind.Suspended) return;
+				BeginPause(unit, PauseKind.Manual, addHour);
 			}
+		}
+
+		private bool PauseIfSuspended(HSUnit unit)
+		{
+			if (!unit.Enable || unit.LogSession?.HasSuspension(unit, m_listHS) != true) return false;
+			BeginPause(unit, PauseKind.Suspended, 24);
+			try { SaveConfig(); }
+			finally { unit.KillHS(); }
+			return true;
+		}
+
+		private void BeginPause(HSUnit unit, PauseKind kind, int hours)
+		{
+			var until = DateTime.UtcNow.AddHours(hours);
+			unit.PauseUntil(kind, until);
+			ScheduleResume(unit.ID, until);
+			string reason = kind == PauseKind.Suspended ? $"检测到封禁（{BattleNetLogSession.Suspended}），" : "";
+			Out.Info($"[{unit.ID}] {reason}暂停{hours}小时至：{until.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+		}
+
+		private void ScheduleResume(string id, DateTime until)
+		{
+			ScheduledTaskManager.Instance.AddOrUpdateTask(id + "_pause", until, () =>
+			{
+				lock (m_lockHS)
+				{
+					// Edits replace the unit object. A manual override or a later pause wins.
+					var unit = m_listHS.FirstOrDefault(u => u.ID == id);
+					if (unit == null || unit.PauseUntilUtc != until) return;
+					unit.Enable = true;
+					Out.Info($"[{id}] 已恢复启用");
+					SaveConfig();
+				}
+			});
 		}
 
 		internal void InitConfig(int index)
@@ -394,6 +413,17 @@ namespace HSCentric
 				};
 				hsunit.Tasks = new TaskManager(hsunit, tasks_common, taskSpec, hs.SwitchTask);//要传入对象，放到初始值设定里不会获取对象的this- -!!!
 				m_listHS.Add(hsunit);
+				if (!hsunit.Enable && (hs.Pause == PauseKind.Manual || hs.Pause == PauseKind.Suspended) &&
+					DateTime.TryParseExact(hs.PauseUntilUtc, "O", CultureInfo.InvariantCulture,
+						DateTimeStyles.RoundtripKind, out DateTime until) && until.Kind == DateTimeKind.Utc)
+				{
+					if (until <= DateTime.UtcNow) hsunit.Enable = true;
+					else if ((until - DateTime.UtcNow).TotalMilliseconds < uint.MaxValue)
+					{
+						hsunit.PauseUntil(hs.Pause, until);
+						ScheduleResume(hsunit.ID, until);
+					}
+				}
 			}
 		}
 
@@ -446,6 +476,8 @@ namespace HSCentric
 				{
 					ID = hs.ID,
 					Enable = hs.Enable,
+					Pause = hs.Pause,
+					PauseUntilUtc = hs.PauseUntilUtc?.ToString("O", CultureInfo.InvariantCulture) ?? "",
 					Tasks = tasks_common,
 					TasksSpec = tasks_spec,
 					Level = hs.XP.Level,

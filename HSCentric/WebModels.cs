@@ -93,7 +93,9 @@ namespace HSCentric
             }
             if (SwitchTask && Common.IsBuddyMode(tasks.GetTaskSpec().Mode) && string.IsNullOrWhiteSpace(HbPath))
                 throw new ApiException(400, "传统替代模式需要填写 HearthBuddy 路径。");
-            result.ID = Id; result.Enable = Enable; result.HSPath = HsPath.Trim(); result.HBPath = (HbPath ?? "").Trim();
+            // Saving unrelated settings must not clear a pending timed pause.
+            if (result.Enable != Enable) result.Enable = Enable;
+            result.ID = Id; result.HSPath = HsPath.Trim(); result.HBPath = (HbPath ?? "").Trim();
             result.HSModPort = HsModPort; result.Tasks = tasks;
             if (!string.IsNullOrWhiteSpace(Token)) result.Token = Token.Trim();
             return result;
@@ -108,7 +110,7 @@ namespace HSCentric
 
         internal static string Fingerprint(HSUnit unit)
         {
-            var value = new { unit.ID, unit.Enable, unit.Token, unit.HSPath, unit.HBPath, unit.HSModPort, unit.Tasks.SwitchTask,
+            var value = new { unit.ID, unit.Enable, unit.Pause, unit.PauseUntilUtc, unit.Token, unit.HSPath, unit.HBPath, unit.HSModPort, unit.Tasks.SwitchTask,
                 Tasks = unit.Tasks.GetTasks().Select(TaskInput.From), Special = TaskInput.From(unit.Tasks.GetTaskSpec()) };
             using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(value))));
         }

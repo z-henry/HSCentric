@@ -1,5 +1,5 @@
 import { request, connect, accountPath } from './api.js';
-import { $, time, toast, showError, confirmAction, renderAccounts, renderDetail, renderLogs } from './view.js';
+import { $, time, toast, showError, confirmAction, renderAccounts, renderDetail, filteredLogs, renderLogs } from './view.js';
 import { openEditor, setupEditor } from './editor.js';
 import { showStatistics } from './statistics.js';
 let meta, state, selected = null, logs = [], lastLog = 0, loaded = false, autoScroll = true, polling = false, stopped = false, actionBusy = false;
@@ -14,6 +14,11 @@ function disconnected(error) {
   $('connection-error').hidden = false; $('connection-error').querySelector('span').textContent = error.message;
   $('check-status').textContent = loaded ? '显示上次连接时的状态' : '尚未连接后端';
   if (!loaded) { $('list-empty').querySelector('h3').textContent = '尚未读取到账号'; $('list-empty').querySelector('p').textContent = '请先恢复后端连接。'; }
+}
+// The 6.2.2 backend reports confirmed suspensions via the same Info event as manual pauses.
+function logForDisplay(entry) {
+  return entry.level === 'Info' && entry.message.includes('] 检测到封禁（ERROR_GAME_ACCOUNT_SUSPENDED），')
+    ? { ...entry, level: 'Error' } : entry;
 }
 async function poll() {
   if (polling || stopped) return;
@@ -37,7 +42,11 @@ async function poll() {
     $('safe-notice').hidden = !state.safeMode;
     render();
     const entries = await request(`/logs?after=${lastLog}`);
-    if (entries.length) { logs = [...logs, ...entries].slice(-500); lastLog = entries.at(-1).id; renderLogs(logs, autoScroll); }
+    if (entries.length) {
+      logs = [...logs, ...entries.map(logForDisplay)].slice(-500);
+      lastLog = entries.at(-1).id;
+      renderLogs(logs, autoScroll);
+    }
   } catch (error) { disconnected(error); }
   finally { polling = false; }
 }
@@ -95,9 +104,16 @@ $('account-detail').onclick = async event => {
   finally { actionBusy = false; if (button.isConnected) button.disabled = false; }
 };
 $('log-filter').onchange = () => renderLogs(logs, autoScroll);
-$('log-pause').onclick = () => { autoScroll = !autoScroll; $('log-pause').textContent = autoScroll ? '暂停滚动' : '恢复滚动'; $('log-pause').setAttribute('aria-pressed', String(!autoScroll)); $('log-status').textContent = autoScroll ? '最近 500 条' : '已暂停滚动 · 继续接收日志'; };
+$('log-pause').onclick = () => {
+  autoScroll = !autoScroll;
+  $('log-pause').textContent = autoScroll ? '暂停滚动' : '恢复滚动';
+  $('log-pause').setAttribute('aria-pressed', String(!autoScroll));
+  renderLogs(logs, autoScroll);
+};
 $('log-download').onclick = () => {
-  const blob = new Blob([logs.map(l => `${l.time} [${l.level}] ${l.message}`).join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  const entries = filteredLogs(logs);
+  if (!entries.length) return;
+  const blob = new Blob([entries.map(l => `${l.time} [${l.level}] ${l.message}`).join('\r\n')], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `hscentric-${new Date().toISOString().slice(0, 10)}.log`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 $('settings-open').onclick = async () => {

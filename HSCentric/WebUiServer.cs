@@ -213,6 +213,8 @@ namespace HSCentric
             if (runtime.SafeMode && new[] { "start", "deploy", "disable-plugin" }.Contains(name))
                 throw new ApiException(409, "安全模式不执行游戏进程或插件配置操作。");
             var manager = HSUnitManager.Get();
+            if (unit.Pause == PauseKind.Suspended && (name == "start" || name == "pause"))
+                throw new ApiException(409, "账号因封禁暂停调度，不能启动一次或改为暂停 8 小时。");
             switch (name)
             {
                 case "enable": manager.SetEnable(unit.ID, true); break;
@@ -248,8 +250,11 @@ namespace HSCentric
             bool configured = unit.Tasks.GetTasks().Count > 0;
             TaskUnit task = configured ? unit.CurrentTask : null;
             bool running = !runtime.SafeMode && unit.IsProcessAlive();
-            string status = !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? "运行中" : unit.IsActive() ? "等待启动" : "等待时段";
-            return new { id = unit.ID, enable = unit.Enable, status, running, level = unit.XP.Level, xp = unit.XP.ProgressXP, totalXp = unit.XP.TotalXP,
+            string status = unit.Pause == PauseKind.Suspended ? "封禁" : unit.Pause == PauseKind.Manual ? "暂停" :
+                !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? "运行中" : unit.IsActive() ? "等待启动" : "等待时段";
+            string pauseKind = unit.Pause == PauseKind.Suspended ? "suspended" : unit.Pause == PauseKind.Manual ? "manual" : null;
+            return new { id = unit.ID, enable = unit.Enable, status, running, pauseKind, pauseUntil = unit.PauseUntilUtc,
+                level = unit.XP.Level, xp = unit.XP.ProgressXP, totalXp = unit.XP.TotalXP,
                 xpRate = unit.XPRate, todayStats = unit.DailyStats.Get(DateTime.Today).Summary(), pvpRate = unit.MercPvpRate, classicRate = unit.ClassicRate, currentTask = TaskInput.From(task),
                 tasks = unit.Tasks.GetTasks().Select(TaskInput.From).ToArray(), switchTask = unit.Tasks.SwitchTask,
                 wakeTime = configured && !runtime.SafeMode ? (DateTime?)unit.BasicConfigValue.mercCacheConfig.awakeTime : null };

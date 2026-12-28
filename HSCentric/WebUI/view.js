@@ -11,11 +11,20 @@ export function confirmAction(title, message, accept = '确认') {
   dialog.querySelector('[value="cancel"]').focus();
   return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true }));
 }
+// The API sends the scheduler's local time with its offset. Keep that clock on remote browsers.
+const resumeTime = a => escape(a.pauseUntil?.slice(0, 19).replace('T', ' '));
+function renderState(a) {
+  const kind = a.pauseKind === 'suspended' ? 'suspended' : a.pauseKind === 'manual' ? 'manual' :
+    !a.enable ? 'off' : a.running ? 'running' : 'waiting';
+  const title = a.pauseUntil ? ` title="中控将于 ${resumeTime(a)} 恢复调度"` : '';
+  return `<span class="state ${kind}"${title}>${escape(a.status)}</span>`;
+}
 export function renderAccounts(accounts, selected, loaded) {
   const focused = document.activeElement?.dataset.account;
   const query = $('search').value.toLocaleLowerCase(); const filter = $('filter').value;
   const visible = accounts.filter(a => `${a.id} ${a.currentTask?.mode || ''}`.toLocaleLowerCase().includes(query))
-    .filter(a => filter === 'all' || filter === 'enabled' && a.enable || filter === 'disabled' && !a.enable || filter === 'running' && a.running);
+    .filter(a => filter === 'all' || filter === a.pauseKind || filter === 'enabled' && a.enable ||
+      filter === 'disabled' && !a.enable && !a.pauseKind || filter === 'running' && a.running);
   $('account-count').textContent = accounts.length;
   $('list-summary').textContent = `${accounts.filter(a => a.enable).length} 个启用 · ${accounts.filter(a => a.running).length} 个运行中`;
   const rows = $('account-rows');
@@ -27,7 +36,7 @@ export function renderAccounts(accounts, selected, loaded) {
     row.classList.toggle('selected', a.id === selected); row.setAttribute('aria-expanded', String(a.id === selected));
     const cells = row.children;
     cells[0].textContent = a.id;
-    cells[1].innerHTML = `<span class="state ${a.running ? 'running' : a.enable ? 'waiting' : 'off'}">${escape(a.status)}</span>`;
+    cells[1].innerHTML = renderState(a);
     cells[2].textContent = a.currentTask?.mode || '—'; cells[3].textContent = range(a.currentTask);
     cells[4].textContent = `${a.level ?? '—'} 级 · ${a.xp ?? '—'} XP`;
     cells[5].textContent = stats?.rate == null ? '—' : [stats.battleRate, stats.questRate, stats.otherRate].map(n => Number(n).toLocaleString('zh-CN')).join(' + ');
@@ -54,20 +63,31 @@ export function renderDetail(account, now, safeMode) {
   const focusedAction = focused?.matches('button[data-action]') ? focused.dataset.action : null;
   const focusedIndex = focused?.dataset.index;
   const focusedSummary = focused?.matches('.maintenance summary');
-  $('account-detail').innerHTML = `<div class="detail-heading"><div><h2>${escape(account.id)}</h2><span class="state ${account.running ? 'running' : account.enable ? 'waiting' : 'off'}">${escape(account.status)}</span></div><button data-action="edit">编辑配置</button><button data-action="collapse" class="quiet" aria-label="取消选择并收起账号详情">收起</button></div>
+  const suspended = account.pauseKind === 'suspended';
+  const toggle = account.enable ? '停用调度' : account.pauseKind ? '恢复调度' : '启用调度';
+  $('account-detail').innerHTML = `<div class="detail-heading"><div><h2>${escape(account.id)}</h2>${renderState(account)}</div><button data-action="edit">编辑配置</button><button data-action="collapse" class="quiet" aria-label="取消选择并收起账号详情">收起</button></div>
+    ${account.pauseUntil ? `<p class="pause-until">${suspended ? '检测到封禁，暂停 24 小时。' : '已手动暂停。'}中控将于 <time datetime="${escape(account.pauseUntil)}">${resumeTime(account)}</time> 恢复调度。</p>` : ''}
     <div class="account-facts"><span>战令 <strong>${escape(account.level)} 级 · ${escape(account.xp)} XP</strong></span><span>佣兵 PVP <strong class="data">${escape(account.pvpRate)}</strong></span><span>传统等级 <strong>${escape(account.classicRate || '暂无记录')}</strong></span></div>
     <div class="schedule-title"><h3>每日时段</h3><span>${account.tasks.length} 段编排</span></div>${timeline(account.tasks, now)}
     <ol class="schedule-list">${account.tasks.map((t, i) => `<li><button data-action="edit-task" data-index="${i}"><span class="data">${escape(range(t))}</span><strong>${escape(t.mode)}</strong><small>${escape(t.mode === '酒馆' ? '酒馆模式' : `${t.teamName} · ${t.strategyName}`)}</small></button></li>`).join('')}</ol>
     ${account.switchTask ? '<p class="switch-note">已启用达标后自动换模式</p>' : ''}
     ${account.wakeTime && new Date(account.wakeTime).getFullYear() > 2000 && account.currentTask?.mode === '挂机收菜' ? `<p class="switch-note">收菜唤醒 ${time(account.wakeTime)}</p>` : ''}
-    <div class="account-actions"><button data-action="${account.enable ? 'disable' : 'enable'}" class="${account.enable ? '' : 'primary'}">${account.enable ? '停用调度' : '启用调度'}</button><button data-action="start" ${safeMode ? 'disabled title="安全模式不启动游戏"' : ''}>启动一次</button><button data-action="pause">暂停 8 小时</button></div>
+    <div class="account-actions"><button data-action="${account.enable ? 'disable' : 'enable'}" class="${account.enable ? '' : 'primary'}">${toggle}</button><button data-action="start" ${suspended ? 'disabled title="封禁暂停期间不能启动"' : safeMode ? 'disabled title="安全模式不启动游戏"' : ''}>启动一次</button><button data-action="pause" ${suspended ? 'disabled title="封禁暂停期间不能缩短为 8 小时"' : ''}>暂停 8 小时</button></div>
     <details class="maintenance"><summary>插件与维护</summary><div><button data-action="deploy" ${safeMode ? 'disabled' : ''}>部署插件配置</button><button data-action="backup">备份插件配置</button><button data-action="disable-plugin" ${safeMode ? 'disabled' : ''}>关闭插件</button><button data-action="reset-xp">重置经验效率</button><button data-action="delete" class="danger quiet">移除账号</button></div></details>`;
   if (focusedAction) [...$('account-detail').querySelectorAll('button[data-action]')].find(el => el.dataset.action === focusedAction && el.dataset.index === focusedIndex)?.focus({ preventScroll: true });
   else if (focusedSummary) $('account-detail').querySelector('.maintenance summary')?.focus({ preventScroll: true });
 }
+export function filteredLogs(logs) {
+  switch ($('log-filter').value) {
+    case 'all': return logs;
+    case 'Error': return logs.filter(l => l.level === 'Error');
+    default: return logs.filter(l => l.level === 'Info' || l.level === 'Error');
+  }
+}
 export function renderLogs(logs, autoScroll) {
-  const filter = $('log-filter').value;
-  const filtered = logs.filter(l => filter === 'all' || l.level === filter);
+  const filtered = filteredLogs(logs);
+  $('log-status').textContent = `显示 ${filtered.length} / ${logs.length} 条${autoScroll ? '' : ' · 已暂停滚动，继续接收'}`;
+  $('log-download').disabled = !filtered.length;
   const names = { Info: '信息', Error: '错误', Debug: '调试' };
   $('log-lines').innerHTML = filtered.length ? filtered.map(l => `<li class="log-line ${l.level === 'Error' ? 'log-error' : ''}"><time>${time(l.time)}</time><span class="log-level">${names[l.level] || escape(l.level)}</span><span>${escape(l.message)}</span></li>`).join('') : '<li class="log-empty">当前没有符合条件的运行记录。</li>';
   if (autoScroll) { const container = $('log-lines').parentElement; container.scrollTop = container.scrollHeight; }
