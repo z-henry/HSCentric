@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -102,11 +103,32 @@ namespace HSCentric
         private long connection;
         internal int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+
+        // .NET Framework starts the game with handle inheritance enabled. A child
+        // retaining a listener or accepted socket can prevent an immediate restart.
+        private static void KeepInController(Socket socket)
+        {
+            const uint HandleFlagInherit = 1;
+            if (!SetHandleInformation(socket.Handle, HandleFlagInherit, 0))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+
         internal ProbeServer(HSUnitManager manager, int port)
         {
             this.manager = manager;
             listener = new TcpListener(IPAddress.Loopback, port) { ExclusiveAddressUse = true };
-            listener.Start();
+            try
+            {
+                KeepInController(listener.Server);
+                listener.Start();
+            }
+            catch
+            {
+                listener.Stop();
+                throw;
+            }
             manager.ProbePort = Port;
             Task.Run((Func<Task>)Accept);
         }
@@ -118,6 +140,13 @@ namespace HSCentric
                 try
                 {
                     var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                    try { KeepInController(client.Client); }
+                    catch (System.ComponentModel.Win32Exception ex)
+                    {
+                        client.Close();
+                        Out.ProbeError("无法限制连接句柄继承，已关闭该连接。错误码 " + ex.NativeErrorCode);
+                        continue;
+                    }
                     lock (sync)
                     {
                         if (stopping || clients.Count >= 64) { client.Close(); continue; }
@@ -170,6 +199,7 @@ namespace HSCentric
 
         public void Dispose()
         {
+            if (stopping) return;
             stopping = true;
             listener.Stop();
             lock (sync)

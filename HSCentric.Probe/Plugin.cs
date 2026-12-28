@@ -5,12 +5,12 @@ using Blizzard.GameService.SDK.Client.Integration;
 using HarmonyLib;
 using PegasusUtil;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
 
 namespace HSCentric.Probe
 {
-    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.1")]
+    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.2")]
     [BepInProcess("Hearthstone.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
@@ -18,6 +18,8 @@ namespace HSCentric.Probe
         private ProbeClient client;
         private Harmony harmony;
         private Network network;
+        private LoginManager loginManager;
+        private readonly LoginObservation loginState = new LoginObservation();
         private readonly TrackReader track = new TrackReader();
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private long nextSample, nextReport, frame;
@@ -95,14 +97,34 @@ namespace HSCentric.Probe
 
         private void OnDisconnected(BattleNetErrors error)
         {
+            loginState.Disconnected();
             if (error == BattleNetErrors.ERROR_GAME_ACCOUNT_SUSPENDED || error == BattleNetErrors.ERROR_BAD_VERSION)
                 ReportFailure(error);
             else if (!terminal)
                 client?.Publish("Error", new Sample { Login = "Disconnected", ErrorCode = error.ToString(), FrameCount = frame });
         }
 
+        private void WatchLogin(LoginManager current)
+        {
+            if (ReferenceEquals(current, loginManager)) return;
+            if (loginManager != null)
+            {
+                loginManager.OnLoginStarted -= loginState.Started;
+                loginManager.OnLoginCompleted -= loginState.Completed;
+            }
+            loginManager = current;
+            loginState.Started();
+            if (loginManager != null)
+            {
+                loginManager.OnLoginStarted += loginState.Started;
+                loginManager.OnLoginCompleted += loginState.Completed;
+            }
+        }
+
         private void Listen()
         {
+            try { WatchLogin(LoginManager.Get()); }
+            catch (Exception ex) { Warn(ex); }
             try
             {
                 var current = Network.Get();
@@ -148,10 +170,8 @@ namespace HSCentric.Probe
             var sample = new Sample { Login = "Unknown", FrameCount = frame };
             try
             {
-                var login = LoginManager.Get();
-                if (network != null && login != null)
-                    sample.Login = Network.IsLoggedIn() && login.IsFullLoginFlowComplete ? "LoggedIn" :
-                        login.IsFullLoginFlowComplete ? "Disconnected" : "LoggingIn";
+                if (network != null && loginManager != null)
+                    sample.Login = loginState.Read(Network.IsLoggedIn(), loginManager.IsFullLoginFlowComplete);
                 if (sample.Login == "LoggedIn") ReadGame(sample);
             }
             catch (Exception ex) { Warn(ex); }
@@ -244,6 +264,7 @@ namespace HSCentric.Probe
         {
             if (!ReferenceEquals(instance, this)) return;
             instance = null;
+            try { WatchLogin(null); } catch (Exception ex) { Warn(ex); }
             Unlisten();
             try { harmony?.UnpatchSelf(); }
             finally { client?.Dispose(); }

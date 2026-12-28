@@ -113,6 +113,39 @@ internal static class AccountPauseTests
         }
     }
 
+    static void TestListenerOwnership()
+    {
+        // Use the same non-shell launch mode as Hearthstone. Keeping a child alive
+        // must not keep an exited controller's listening socket alive.
+        var manager = new HSUnitManager();
+        var unit = Account("listener-test", 57650, false);
+        manager.Add(unit);
+        using (var listener = new ProbeServer(manager, 0))
+        using (var connected = Connect(listener.Port))
+        {
+            int port = listener.Port;
+            Exchange(connected.GetStream(), Attach(unit, port));
+            var info = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "wait-for-parent")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true
+            };
+            using (var child = Process.Start(info))
+            {
+                try
+                {
+                    listener.Dispose();
+                    using (var replacement = new ProbeServer(manager, port))
+                        Check(!child.HasExited && replacement.Port == port, "child cannot keep the controller listener open");
+                }
+                finally
+                {
+                    child.StandardInput.Close();
+                    if (!child.WaitForExit(5000)) throw new TimeoutException("Test child did not exit");
+                }
+            }
+        }
+    }
+
     static void TestRetry()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -152,6 +185,16 @@ internal static class AccountPauseTests
     static void Detect(HSUnitManager manager)
     {
         Check(manager.GetHSUnits().Count == 0, "empty isolated config");
+        var login = new LoginObservation();
+        Check(login.Read(false, false) == "LoggingIn", "no login proof while startup is pending");
+        login.Completed();
+        Check(login.Read(false, false) == "LoggedIn", "login completed before optional startup UI");
+        login.Disconnected();
+        Check(login.Read(true, true) == "Disconnected", "disconnect invalidates stale success");
+        login.Started();
+        Check(login.Read(false, false) == "LoggingIn" && login.Read(true, false) == "LoggedIn",
+            "new login clears old proof and accepts authenticated network before full UI");
+        TestListenerOwnership();
         TestProbeCodec();
         TestRetry();
         var owner = Account("owner", 57600, true);
@@ -300,6 +343,7 @@ internal static class AccountPauseTests
     {
         try
         {
+            if (args.Single() == "wait-for-parent") { Console.ReadLine(); return 0; }
             var manager = new HSUnitManager();
             manager.Init(() => Interlocked.Increment(ref updateRequests), false);
             switch (args.Single())

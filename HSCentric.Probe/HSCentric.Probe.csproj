@@ -32,6 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Plugin.cs" />
+    <Compile Include="LoginObservation.cs" />
     <Compile Include="Protocol.cs" />
     <Compile Include="ProbeClient.cs" />
     <Compile Include="TrackAccumulator.cs" />
