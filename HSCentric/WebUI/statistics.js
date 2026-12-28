@@ -4,7 +4,7 @@ import { $, escape, showError } from './view.js';
 const number = value => Number(value || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
 const rate = value => value == null ? '—' : number(value);
 const duration = seconds => `${Math.floor(seconds / 3600)}小时${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')}分`;
-const components = new Map([['battleXp', '对局'], ['questXp', '任务'], ['otherXp', '其他']]);
+const components = new Map([['battleXp', '对局'], ['questXp', '任务'], ['achievementXp', '成就'], ['otherXp', '其他'], ['unknownXp', '来源未知']]);
 let selectedComponents = ['battleXp'], displayData = null;
 const componentLabel = () => selectedComponents.map(key => components.get(key)).join(' + ');
 const xpLabel = totals => totals.xp == null ? '—' : `+${number(totals.xp)} XP`;

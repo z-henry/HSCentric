@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <ProjectGuid>{8F3132C7-9AC0-45F8-B668-C344B331592F}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>HSCentric.Probe</RootNamespace>
+    <AssemblyName>HSCentric.Probe</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <Deterministic>true</Deterministic>
+    <DefineConstants>$(DefineConstants);PROBE_CLIENT</DefineConstants>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+    <HsModDir Condition="'$(HsModDir)' == ''">$(MSBuildProjectDirectory)\..\..\HsMod\HsMod</HsModDir>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">$(HsModDir)\BepInExCore</BepInExDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">$(HsModDir)\LibHearthstone</ManagedDir>
+    <JsonDir Condition="'$(JsonDir)' == ''">$(HsModDir)\UnstrippedCorlibUinx</JsonDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="netstandard" />
+    <Reference Include="BepInEx"><HintPath>$(BepInExDir)\BepInEx.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExDir)\0Harmony.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="blizzard.bgsclient"><HintPath>$(ManagedDir)\blizzard.bgsclient.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="blizzard.bgssdk"><HintPath>$(ManagedDir)\blizzard.bgssdk.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(ManagedDir)\UnityEngine.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(JsonDir)\Newtonsoft.Json.dll</HintPath><Private>False</Private></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Plugin.cs" />
+    <Compile Include="Protocol.cs" />
+    <Compile Include="ProbeClient.cs" />
+    <Compile Include="TrackAccumulator.cs" />
+    <Compile Include="TrackReader.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

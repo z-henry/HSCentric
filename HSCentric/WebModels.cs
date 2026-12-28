@@ -80,9 +80,12 @@ namespace HSCentric
             if (string.IsNullOrWhiteSpace(Token) && (existing == null || string.IsNullOrEmpty(existing.Token))) throw new ApiException(400, "请填写炉石 Token。");
             if (string.IsNullOrWhiteSpace(HsPath)) throw new ApiException(400, "请填写炉石程序路径。");
             if (HsModPort < 1 || HsModPort > 65535) throw new ApiException(400, "HSMod 端口须为 1–65535。");
+            if (HsModPort == HSUnitManager.Get().ProbePort) throw new ApiException(400, "HSMod 端口不能与中控的 HSCentric.Probe 端口相同。");
             if (Tasks == null || Tasks.Count == 0 || Tasks.Count > 100) throw new ApiException(400, "请添加 1–100 个每日时段。");
             if (SwitchTask && SpecialTask == null) throw new ApiException(400, "启用自动换模式时，请设置替代模式。");
             var result = existing == null ? new HSUnit() : (HSUnit)existing.DeepClone();
+            // Only a live editor replacement inherits the non-serialized connection.
+            result.Session = existing?.Session;
             var tasks = new TaskManager(result, null, SpecialTask == null ? new TaskUnit() : SpecialTask.ToTask(true), SwitchTask);
             foreach (var input in Tasks)
             {

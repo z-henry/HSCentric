@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace HSCentric
 {
-	public class HSUnitManager
+	public partial class HSUnitManager
 	{
 		private static readonly HSUnitManager instance = new HSUnitManager();
 
@@ -28,6 +28,8 @@ namespace HSCentric
 			// A restored timer may be due while the remaining accounts are still loading.
 			lock (m_lockHS) LoadConfig();
 			if (!recoverProcesses) return;
+			if (m_listHS.Any(unit => unit.HSModPort == ProbePort))
+				throw new ConfigurationErrorsException($"HSCentric.Probe 端口 {ProbePort} 和账号的 HSMod 端口冲突，请修改 probe_port。");
 			foreach (var process in HSProcess())
 			{
 				try
@@ -108,9 +110,7 @@ namespace HSCentric
 						continue;
 					}
 
-					// Check the last launch before a failed login can be replaced by a new process.
-					if (PauseIfSuspended(hsUnit)) continue;
-
+					if (hsUnit.Session?.PendingStop == true) { hsUnit.KillHS(); continue; }
 					var basicConfigValue = hsUnit.BasicConfigValue;
 					var currentTask = hsUnit.CurrentTask;
 					// 不在启用时间段,启动了就干掉
@@ -134,11 +134,16 @@ namespace HSCentric
 							Out.Info($"[{hsUnit.ID}] 切换模式");
 							hsUnit.KillHS();
 						}
-						// 不更新日志就滚蛋
-						else if (!hsUnit.IsLogUpdated())
+						else if (hsUnit.IsHung(DateTime.UtcNow))
 						{
-							Out.Error($"[{hsUnit.ID}] 日志不更新");
+							Out.ProbeError($"[{hsUnit.ID}] 主线程心跳停止且窗口未响应，结束本次进程。");
 							hsUnit.KillHS();
+						}
+						else if (hsUnit.Session?.StartBuddy == true && hsUnit.Session.Login == "LoggedIn" &&
+							hsUnit.Session.Fresh(DateTime.UtcNow))
+						{
+							hsUnit.StartHB("登录成功");
+							hsUnit.Session.StartBuddy = false;
 						}
 					}
 					//炉石没运行就判断是否需要启动
@@ -158,59 +163,26 @@ namespace HSCentric
 							else
 								msg_start_reason = "";
 						}
-						if (msg_start_reason.Length > 0 &&
+						if (msg_start_reason.Length > 0 && DateTime.UtcNow >= nextLaunchUtc &&
 							HSProcess().Count < 999)
 						{
-							//if (hsUnit.NeedAdjustMode())
-								hsUnit.AdjustMode();
+							hsUnit.AdjustMode();
 							hsUnit.InitConfig();
-							hsUnit.Start(msg_start_reason, Common.IsBuddyMode(currentTask.Mode));
-							Common.Delay(5 * 1000);
-
+							hsUnit.StartHS(msg_start_reason, ProbePort, Common.IsBuddyMode(currentTask.Mode));
+							// Stagger launches without blocking the receive loop while it authenticates a new game.
+							nextLaunchUtc = DateTime.UtcNow.AddSeconds(5);
 						}
 					}
 				}
 			}
 		}
 
-		public void CheckLog()
+		private DateTime nextLaunchUtc;
+		internal void SavePeriodicState()
 		{
 			lock (m_lockHS)
 			{
-				for (int i = 0, ii = m_listHS.Count; i < ii; ++i)
-				{
-					HSUnit hsUnit = m_listHS[i];
-					hsUnit.UpdateStatsMonth();
-
-					// 没启用就跳过
-					if (!hsUnit.IsActive())
-						continue;
-
-					if (PauseIfSuspended(hsUnit)) continue;
-					if (hsUnit.ReadHSLog() == false)
-					{
-						Out.Error($"[{hsUnit.ID}] 炉石本体日志异常，关闭本次进程");
-						hsUnit.KillHS();
-						continue;
-					}
-
-					if (Common.IsBGMode(hsUnit.CurrentTask.Mode))
-						hsUnit.ReadBGLog();
-					else if (Common.IsMercMode(hsUnit.CurrentTask.Mode))
-					{
-						hsUnit.ReadMercLog();
-						hsUnit.ReadMercRecordLog();
-					}
-					else if (Common.IsBuddyMode(hsUnit.CurrentTask.Mode))
-					{
-						if (false == hsUnit.ReadHBLog())
-						{
-							Out.Error($"[{hsUnit.ID}] 炉石兄弟日志异常");
-							hsUnit.KillHS();
-						}
-					}
-
-				}
+				foreach (var unit in m_listHS) unit.UpdateStatsMonth();
 				SaveConfig();
 				BackUpConfig();
 			}
@@ -266,22 +238,15 @@ namespace HSCentric
 			}
 		}
 
-		private bool PauseIfSuspended(HSUnit unit)
-		{
-			if (!unit.Enable || unit.LogSession?.HasSuspension(unit, m_listHS) != true) return false;
-			BeginPause(unit, PauseKind.Suspended, 24);
-			try { SaveConfig(); }
-			finally { unit.KillHS(); }
-			return true;
-		}
-
 		private void BeginPause(HSUnit unit, PauseKind kind, int hours)
 		{
 			var until = DateTime.UtcNow.AddHours(hours);
 			unit.PauseUntil(kind, until);
 			ScheduleResume(unit.ID, until);
-			string reason = kind == PauseKind.Suspended ? $"检测到封禁（{BattleNetLogSession.Suspended}），" : "";
-			Out.Info($"[{unit.ID}] {reason}暂停{hours}小时至：{until.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+			string pause = $"暂停{hours}小时至：{until.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+			if (kind == PauseKind.Suspended)
+				Out.ProbeInfo($"[{unit.ID}] 检测到封禁（{HSCentric.Probe.Wire.Suspended}），{pause}");
+			else Out.Info($"[{unit.ID}] {pause}");
 		}
 
 		private void ScheduleResume(string id, DateTime until)
@@ -326,6 +291,8 @@ namespace HSCentric
 				m_listHS[index].TotalGaintXP_Other = 0;
 				m_listHS[index].TotalGaintXP_Quest = 0;
 				m_listHS[index].DailyStats = new DailyStatistics();
+				m_listHS[index].VerifiedOn = DateTime.MinValue;
+				m_listHS[index].VerifiedRanks = null;
 				m_listHS[index].LastXPUpdateTime = DateTime.MaxValue;
 			}
 		}
@@ -532,8 +499,7 @@ namespace HSCentric
 			{
 				if (!m_listHS[index].IsProcessAlive())
 				{
-					// 					m_listHS[index].InitHsMod();
-					m_listHS[index].StartHS("手动启动");
+					m_listHS[index].StartHS("手动启动", ProbePort);
 				}
 			}
 		}

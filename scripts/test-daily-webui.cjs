@@ -36,6 +36,8 @@ async function stop() {
   assert.ok(!occupied, 'Test port must be free; existing backend is never touched');
   const state = await start();
   check('daily history loaded by real backend', state.accounts[0].todayStats.rate === 1000);
+  check('no status credentials or fabricated live state', !state.accounts[0].gameStatus.fresh && !state.accounts[0].gameStatus.connected &&
+    !state.accounts[0].gameStatus.login && !JSON.stringify(state).includes('credential') && !JSON.stringify(state).includes('synthetic-token'));
   let stats = await api('/accounts/daily-test-0/statistics');
   check('today, weighted seven-day and legacy history totals', stats.todayStats.xp === 2000 && stats.weekStats.rate === 933.33 && stats.historicalStats.rate === 950 && stats.hasLegacy);
   check('daily gaps stay null', stats.days.length === 7 && stats.days.at(-2).totals.rate === null);
@@ -53,8 +55,9 @@ async function stop() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && /Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await page.goto(base); await page.locator('#account-rows tr').first().waitFor();
-  check('initial view has five single-content columns and no selected row', await page.locator('#accounts thead th').count() === 5 && !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
-  check('efficiency help and no motion checkbox', (await page.locator('.rate-help').getAttribute('title')).includes('对战 + 任务 + 其他') && await page.locator('.preview-motion').count() === 0);
+  check('six account columns with reward track and no selected row', await page.locator('#accounts thead th').count() === 6 && !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
+  check('efficiency help and no motion checkbox', (await page.locator('.rate-help').getAttribute('title')).includes('对局 + 任务 + 其他') && await page.locator('.preview-motion').count() === 0);
+  check('unknown and achievement rates are labeled separately', (await page.locator('#account-rows tr').first().locator('td').last().textContent()).includes('25 成就 + 35 未知'));
   const fullWidth = await page.locator('.accounts-section').evaluate(e => e.getBoundingClientRect().width);
   await page.locator('[data-account="daily-test-0"] td').nth(1).click();
   await page.waitForFunction(() => document.querySelector('#statistics-metrics > div strong')?.textContent.trim() === '700 XP/小时');
@@ -62,11 +65,14 @@ async function stop() {
   check('whole row expands controls and real statistics', await page.locator('#account-controls').getAttribute('aria-hidden') === 'false' && await page.locator('.accounts-section').evaluate(e => e.getBoundingClientRect().width) < fullWidth);
   check('default motion is enabled without a checkbox', await page.locator('.workspace').evaluate(e => getComputedStyle(e).transitionDuration !== '0s'));
   const sourceBoxes = page.locator('#statistics-sources input');
-  check('only battle component is selected by default', await sourceBoxes.nth(0).isChecked() && !await sourceBoxes.nth(1).isChecked() && !await sourceBoxes.nth(2).isChecked());
-  const componentKeys = ['battleXp', 'questXp', 'otherXp'];
+  check('only battle component is selected by default', await sourceBoxes.nth(0).isChecked() && await page.locator('#statistics-sources input:checked').count() === 1);
+  check('probe name and status label are paired', (await page.locator('.account-facts [title="HSCentric.Probe"]').textContent()).includes('探针状态'));
+  check('status details show no game and unknown XP', (await page.locator('.account-facts').textContent()).includes('未运行') && (await page.locator('.account-facts').textContent()).includes('70 XP'));
+  const componentKeys = ['battleXp', 'questXp', 'achievementXp', 'otherXp', 'unknownXp'];
+  assert.deepEqual(await sourceBoxes.evaluateAll(inputs => inputs.map(input => input.value)), componentKeys);
   const format = n => Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
-  for (let mask = 0; mask < 8; mask++) {
-    for (let i = 0; i < 3; i++) await sourceBoxes.nth(i).setChecked(Boolean(mask & (1 << i)));
+  for (let mask = 0; mask < 2 ** componentKeys.length; mask++) {
+    for (let i = 0; i < componentKeys.length; i++) await sourceBoxes.nth(i).setChecked(Boolean(mask & (1 << i)));
     const xp = totals => componentKeys.reduce((sum, key, i) => sum + (mask & (1 << i) ? totals[key] : 0), 0);
     const currentXp = xp(stats.todayStats), expectedRate = mask ? format(currentXp * 3600 / stats.todayStats.runtimeSeconds) : '—';
     assert.equal((await page.locator('#statistics-metrics > div').nth(0).locator('strong').textContent()).trim(), `${expectedRate} XP/小时`);
@@ -84,9 +90,9 @@ async function stop() {
       assert.ok((await page.locator('#efficiency-chart').textContent()).includes('请选择至少一项'));
     }
   }
-  check('all eight component combinations update summaries, curve, tooltip and details with unchanged runtime', true);
+  check('all 32 component combinations update summaries, curve, tooltip and details with unchanged runtime', true);
   await page.waitForTimeout(3200);
-  check('polling preserves component selection', await page.locator('#statistics-sources input:checked').count() === 3 && (await page.locator('#statistics-metrics > div').first().locator('strong').textContent()).trim() === '1,000 XP/小时');
+  check('polling preserves component selection', await page.locator('#statistics-sources input:checked').count() === componentKeys.length && (await page.locator('#statistics-metrics > div').first().locator('strong').textContent()).trim() === '1,000 XP/小时');
   check('curve breaks across missing dates', ((await page.locator('.chart-path').getAttribute('d')).match(/M/g) || []).length === 2);
   await page.locator('.chart-point').last().focus(); check('point focus displays daily details', (await page.locator('#chart-readout').textContent()).includes('2,000'));
   await page.locator('[data-period="30"]').click(); await page.waitForFunction(() => document.querySelector('#statistics-expand').textContent.includes('30'));
@@ -94,7 +100,7 @@ async function stop() {
   await page.locator('[data-period="custom"]').click(); await page.locator('#statistics-from').fill(stats.today); await page.locator('#statistics-to').fill(stats.today); await page.locator('#statistics-range button').click();
   await page.waitForFunction(() => document.querySelectorAll('#statistics-rows tr').length === 1);
   check('custom one-day range renders', await page.locator('.chart-point').count() === 1);
-  check('date changes preserve component selection', await page.locator('#statistics-sources input:checked').count() === 3);
+  check('date changes preserve component selection', await page.locator('#statistics-sources input:checked').count() === componentKeys.length);
   await page.locator('[data-action="collapse"]').click(); await page.waitForTimeout(650);
   check('collapse restores table and row focus', await page.locator('.statistics-reveal').evaluate(e => e.getBoundingClientRect().height) === 0 && await page.evaluate(() => document.activeElement.dataset.account) === 'daily-test-0');
   await page.keyboard.press('Enter'); await page.waitForTimeout(650); await page.locator('[data-account="daily-test-0"] td').first().click(); await page.waitForTimeout(650);
@@ -109,7 +115,7 @@ async function stop() {
   await page.waitForFunction(() => document.querySelector('#statistics-account').textContent === 'daily-test-1' && document.querySelector('#statistics-metrics').textContent.includes('1,000'));
   release(); await page.waitForTimeout(300); await page.unroute('**/api/accounts/daily-test-0/statistics?*');
   check('late response cannot overwrite new selection', await page.locator('#statistics-account').textContent() === 'daily-test-1' && (await page.locator('#efficiency-chart').textContent()).includes('暂无效率数据'));
-  check('account changes preserve component selection', await page.locator('#statistics-sources input:checked').count() === 3);
+  check('account changes preserve component selection', await page.locator('#statistics-sources input:checked').count() === componentKeys.length);
   await page.route('**/api/accounts/daily-test-2/statistics?*', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'test statistics unavailable' }) }));
   await page.locator('[data-account="daily-test-2"] td').first().click(); await page.locator('#statistics-retry').waitFor({ state: 'visible' });
   check('statistics error is explicit', (await page.locator('#statistics-status').textContent()).includes('unavailable'));
@@ -119,6 +125,26 @@ async function stop() {
   await page.locator('[data-action="edit"]').click(); await page.locator('#account-dialog[open]').waitFor();
   await page.locator('[name="hsPath"]').fill('D:\\synthetic\\browser-edited.exe'); await page.locator('#editor-save').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   check('existing editor still saves through new layout', (await api('/accounts/daily-test-0')).hsPath.includes('browser-edited'));
+  // Simulate a running game only in the browser. The isolated backend remains in safe mode.
+  let connected = true;
+  await page.route('**/api/state', async route => {
+    const data = await api('/state');
+    const account = data.accounts[0];
+    account.running = true;
+    account.enable = true;
+    account.status = connected ? '对局中' : '未知';
+    account.gameStatus = connected ? { connected: true, fresh: true, login: 'LoggedIn', rating: 7402, matches: 2,
+      lastFrameAt: data.now, progress: { level: 63, xp: 25, xpRequired: 2500 } } : { connected: false, fresh: false };
+    await route.fulfill({ json: data });
+  });
+  await page.waitForFunction(() => document.querySelector('.account-facts').textContent.includes('7402'));
+  check('live status shows fresh level, rating and connection', (await page.locator('.account-facts').textContent()).includes('63 级 · 25 / 2500 XP') &&
+    (await page.locator('.account-facts').textContent()).includes('已连接') && await page.locator('#account-rows tr').first().locator('.state').textContent() === '对局中');
+  connected = false;
+  await page.waitForFunction(() => document.querySelector('.account-facts').textContent.includes('未连接'));
+  check('disconnect clears stale game data and battle state', !(await page.locator('.account-facts').textContent()).includes('7402') &&
+    (await page.locator('.account-facts').textContent()).includes('未知') && await page.locator('#account-rows tr').first().locator('.state').textContent() === '未知');
+  await page.unroute('**/api/state');
   for (const width of [1100, 768, 390, 320]) { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(650); check('no page overflow at ' + width, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); }
   check('no script or CSP errors', errors.length === 0);
   await api('/accounts/daily-test-0/actions', 'POST', { action: 'reset-xp' });

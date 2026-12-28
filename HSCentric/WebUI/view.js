@@ -13,9 +13,16 @@ export function confirmAction(title, message, accept = '确认') {
 }
 // The API sends the scheduler's local time with its offset. Keep that clock on remote browsers.
 const resumeTime = a => escape(a.pauseUntil?.slice(0, 19).replace('T', ' '));
+function rewardTrack(account) {
+  const progress = account.gameStatus?.progress;
+  if (!progress && account.running) return '未知';
+  const level = progress?.level ?? account.level, xp = progress?.xp ?? account.xp;
+  const required = progress?.xpRequired > 0 ? ` / ${progress.xpRequired}` : '';
+  return level == null || xp == null ? '未知' : `${level} 级 · ${xp}${required} XP`;
+}
 function renderState(a) {
   const kind = a.pauseKind === 'suspended' ? 'suspended' : a.pauseKind === 'manual' ? 'manual' :
-    !a.enable ? 'off' : a.running ? 'running' : 'waiting';
+    !a.enable ? 'off' : a.running && a.gameStatus?.fresh && a.gameStatus.login === 'LoggedIn' ? 'running' : 'waiting';
   const title = a.pauseUntil ? ` title="中控将于 ${resumeTime(a)} 恢复调度"` : '';
   return `<span class="state ${kind}"${title}>${escape(a.status)}</span>`;
 }
@@ -38,8 +45,11 @@ export function renderAccounts(accounts, selected, loaded) {
     cells[0].textContent = a.id;
     cells[1].innerHTML = renderState(a);
     cells[2].textContent = a.currentTask?.mode || '—'; cells[3].textContent = range(a.currentTask);
-    cells[4].textContent = `${a.level ?? '—'} 级 · ${a.xp ?? '—'} XP`;
-    cells[5].textContent = stats?.rate == null ? '—' : [stats.battleRate, stats.questRate, stats.otherRate].map(n => Number(n).toLocaleString('zh-CN')).join(' + ');
+    cells[4].textContent = rewardTrack(a);
+    const rate = n => Number(n || 0).toLocaleString('zh-CN');
+    cells[5].textContent = stats?.rate == null ? '—' : [stats.battleRate, stats.questRate, stats.otherRate].map(rate).join(' + ')
+      + (stats.achievementXp ? ` + ${rate(stats.achievementRate)} 成就` : '')
+      + (stats.unknownXp ? ` + ${rate(stats.unknownRate)} 未知` : '');
   });
   $('list-empty').hidden = visible.length > 0;
   if (!visible.length) $('list-empty').innerHTML = `<div class="empty-rule" aria-hidden="true"></div><h3>${!loaded ? '正在读取账号' : accounts.length ? '没有匹配的账号' : '还没有账号编排'}</h3><p>${!loaded ? '连接本机后端，加载运行配置。' : accounts.length ? '换个关键词，或将状态切回「全部状态」。' : '添加第一个账号，设置连接信息和每日运行时段。'}</p>${loaded && !accounts.length ? '<button class="primary" data-add>添加第一个账号</button>' : ''}`;
@@ -64,10 +74,20 @@ export function renderDetail(account, now, safeMode) {
   const focusedIndex = focused?.dataset.index;
   const focusedSummary = focused?.matches('.maintenance summary');
   const suspended = account.pauseKind === 'suspended';
+  const game = account.gameStatus;
+  const connection = !account.running ? '未运行' : game?.fresh ? '已连接' : game?.connected ? '上报超时' : '未连接';
   const toggle = account.enable ? '停用调度' : account.pauseKind ? '恢复调度' : '启用调度';
   $('account-detail').innerHTML = `<div class="detail-heading"><div><h2>${escape(account.id)}</h2>${renderState(account)}</div><button data-action="edit">编辑配置</button><button data-action="collapse" class="quiet" aria-label="取消选择并收起账号详情">收起</button></div>
     ${account.pauseUntil ? `<p class="pause-until">${suspended ? '检测到封禁，暂停 24 小时。' : '已手动暂停。'}中控将于 <time datetime="${escape(account.pauseUntil)}">${resumeTime(account)}</time> 恢复调度。</p>` : ''}
-    <div class="account-facts"><span>战令 <strong>${escape(account.level)} 级 · ${escape(account.xp)} XP</strong></span><span>佣兵 PVP <strong class="data">${escape(account.pvpRate)}</strong></span><span>传统等级 <strong>${escape(account.classicRate || '暂无记录')}</strong></span></div>
+    <div class="account-facts"><span>${account.running ? '当前战令' : '战令记录'} <strong>${escape(rewardTrack(account))}</strong></span><span title="HSCentric.Probe">探针状态 <strong>${connection}</strong></span>
+      ${game?.lastFrameAt ? `<span>最近上报 <strong class="data">${time(game.lastFrameAt)}</strong></span>` : ''}
+      ${game?.rating != null ? `<span>酒馆评分 <strong class="data">${escape(game.rating)}</strong></span>` : ''}
+      ${account.pvpRate != null || account.currentTask?.mode === 'PVP' ? `<span>佣兵 PVP <strong class="data">${escape(account.pvpRate ?? '未知')}</strong></span>` : ''}
+      ${account.classicRate || ['标准', '狂野', '经典', '幻变'].includes(account.currentTask?.mode) ? `<span>天梯段位 <strong>${escape(account.classicRate || '未知')}</strong></span>` : ''}
+      ${game?.matches != null ? `<span>本次结算 <strong class="data">${escape(game.matches)} 场</strong></span>` : ''}
+      ${game?.errorCode ? `<span>错误码 <strong>${escape(game.errorCode)}</strong></span>` : ''}
+      ${account.todayStats?.unknownXp ? `<span>今日来源未知 <strong class="data">${escape(account.todayStats.unknownXp)} XP</strong></span>` : ''}
+    </div>
     <div class="schedule-title"><h3>每日时段</h3><span>${account.tasks.length} 段编排</span></div>${timeline(account.tasks, now)}
     <ol class="schedule-list">${account.tasks.map((t, i) => `<li><button data-action="edit-task" data-index="${i}"><span class="data">${escape(range(t))}</span><strong>${escape(t.mode)}</strong><small>${escape(t.mode === '酒馆' ? '酒馆模式' : `${t.teamName} · ${t.strategyName}`)}</small></button></li>`).join('')}</ol>
     ${account.switchTask ? '<p class="switch-note">已启用达标后自动换模式</p>' : ''}

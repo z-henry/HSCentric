@@ -79,6 +79,11 @@ namespace HSCentric
 		}
 		public TaskUnit GetCurrentTask()
 		{
+			return SwitchTaskIfMeetConditions(GetScheduledTask());
+		}
+
+		internal TaskUnit GetScheduledTask()
+		{
 			DateTime currentTime = DateTime.Now;
 			TimeSpan now = currentTime.TimeOfDay;
 			// 默认值是当前时间点下一个开始的任务
@@ -114,7 +119,7 @@ namespace HSCentric
 					break;
 				}
 			}
-			return SwitchTaskIfMeetConditions(result);
+			return result;
 		}
 		public object DeepClone()
 		{
@@ -168,20 +173,18 @@ namespace HSCentric
 		}
 		private TaskUnit SwitchTaskIfMeetConditions(TaskUnit taskunit)
 		{
-			if (false == m_switchTask)
+			if (!m_switchTask || m_hsunit.VerifiedOn != DateTime.Today || m_hsunit.XP.Level < 400)
+				return taskunit;
+			var ranks = m_hsunit.VerifiedRanks;
+			bool reached = taskunit.Mode == TASK_MODE.挂机收菜 ||
+				(taskunit.Mode == TASK_MODE.PVP && ranks?.Mercenary >= 12000) ||
+				HSUnit.RankFor(ranks, taskunit.Mode)?.Legend == true;
+			if (!reached)
 				return taskunit;
 			TaskUnit taskunit_switch = (TaskUnit)m_specTask.DeepClone();
 			taskunit_switch.StartTime = taskunit.StartTime;
 			taskunit_switch.StopTime = taskunit.StopTime;
-			if (m_hsunit.XP.Level >= 400)
-				if (taskunit.Mode == TASK_MODE.PVP && m_hsunit.MercPvpRate >= 12000)
-					return taskunit_switch;
-				else if (Common.IsBuddyMode(taskunit.Mode) && m_hsunit.ClassicRate.IndexOf("传说")  != -1)
-					return taskunit_switch;
-				else if (taskunit.Mode == TASK_MODE.挂机收菜)
-					return taskunit_switch;
-
-			return taskunit;
+			return taskunit_switch;
 		}
 
 		private List<TaskUnit> m_tasks = new List<TaskUnit>();

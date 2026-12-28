@@ -1,0 +1,252 @@
+using System;
+using System.Diagnostics;
+using BepInEx;
+using Blizzard.GameService.SDK.Client.Integration;
+using HarmonyLib;
+using PegasusUtil;
+
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+
+namespace HSCentric.Probe
+{
+    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.1")]
+    [BepInProcess("Hearthstone.exe")]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        private static Plugin instance;
+        private ProbeClient client;
+        private Harmony harmony;
+        private Network network;
+        private readonly TrackReader track = new TrackReader();
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private long nextSample, nextReport, frame;
+        private long nextRankRead;
+        private Rankings ranks;
+        private string previous, previousLogin, previousState;
+        private int previousTrack, previousTotal;
+        private volatile bool terminal;
+        private bool warned;
+
+        private static string Take(string name)
+        {
+            string value = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, null);
+            return value;
+        }
+
+        private void Awake()
+        {
+            string portText = Take(Wire.PortEnv), account = Take(Wire.IdEnv);
+            string session = Take(Wire.SessionEnv), key = Take(Wire.KeyEnv);
+            if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(session) || string.IsNullOrEmpty(key) ||
+                !int.TryParse(portText, out int port) || port < 1024 || port > 65535) return;
+            using (var process = Process.GetCurrentProcess())
+                client = new ProbeClient(port, account, process.Id, session, key);
+            instance = this;
+            harmony = new Harmony(Info.Metadata.GUID);
+            // Both observers leave the game's return values and control flow untouched.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.GetRewardTrackXpNotification)),
+                    postfix: new HarmonyMethod(typeof(Plugin), nameof(ObserveXp)));
+            }
+            catch (Exception ex) { Logger.LogWarning("[Probe] XP classification unavailable: " + ex.GetType().Name); }
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.OnFatalBnetError)),
+                    prefix: new HarmonyMethod(typeof(Plugin), nameof(ObserveError)) { priority = Priority.First });
+            }
+            catch (Exception ex) { Logger.LogWarning("[Probe] Fatal error observer unavailable: " + ex.GetType().Name); }
+            Listen();
+        }
+
+        private static void ObserveXp(RewardTrackXpNotification __result)
+        {
+            try { instance?.track.Observe(__result); }
+            catch (Exception) { /* A missing notification is reconciled as unknown XP. */ }
+        }
+
+        private static void ObserveError(BnetErrorInfo __0)
+        {
+            try { instance?.ReportAuthError(__0); } catch (Exception) { }
+        }
+
+        private bool OnError(BnetErrorInfo info, object userData)
+        {
+            ObserveError(info);
+            return false; // Do not consume the game's error.
+        }
+
+        private void ReportAuthError(BnetErrorInfo info)
+        {
+            if (info == null) return;
+            var error = info.GetError();
+            if (error == BattleNetErrors.ERROR_GAME_ACCOUNT_SUSPENDED || error == BattleNetErrors.ERROR_BAD_VERSION ||
+                info.GetFeatureEvent() == BnetFeatureEvent.Auth_Logon) ReportFailure(error);
+        }
+
+        private void ReportFailure(BattleNetErrors error)
+        {
+            if (error == BattleNetErrors.ERROR_OK || terminal) return;
+            terminal = true;
+            client?.Publish("Login", new Sample { Login = "Failed", ErrorCode = error.ToString(), FrameCount = frame });
+        }
+
+        private void OnDisconnected(BattleNetErrors error)
+        {
+            if (error == BattleNetErrors.ERROR_GAME_ACCOUNT_SUSPENDED || error == BattleNetErrors.ERROR_BAD_VERSION)
+                ReportFailure(error);
+            else if (!terminal)
+                client?.Publish("Error", new Sample { Login = "Disconnected", ErrorCode = error.ToString(), FrameCount = frame });
+        }
+
+        private void Listen()
+        {
+            try
+            {
+                var current = Network.Get();
+                if (ReferenceEquals(current, network)) return;
+                Unlisten();
+                if (current == null) return;
+                current.AddBnetErrorListener(OnError);
+                network = current;
+                current.OnConnectedToBattleNet += ReportFailure;
+                current.OnDisconnectedFromBattleNet += OnDisconnected;
+            }
+            catch (Exception ex) { Warn(ex); }
+        }
+
+        private void Unlisten()
+        {
+            if (network == null) return;
+            try
+            {
+                network.RemoveBnetErrorListener(OnError);
+                network.OnConnectedToBattleNet -= ReportFailure;
+                network.OnDisconnectedFromBattleNet -= OnDisconnected;
+            }
+            catch (Exception ex) { Warn(ex); }
+            network = null;
+        }
+
+        private void Warn(Exception ex)
+        {
+            if (warned) return;
+            warned = true;
+            Logger.LogWarning("[Probe] Partial status only: " + ex.GetType().Name);
+        }
+
+        private void Update()
+        {
+            if (client == null || terminal) return;
+            frame++;
+            long now = clock.ElapsedMilliseconds;
+            if (now < nextSample) return;
+            nextSample = now + 250;
+            Listen();
+            var sample = new Sample { Login = "Unknown", FrameCount = frame };
+            try
+            {
+                var login = LoginManager.Get();
+                if (network != null && login != null)
+                    sample.Login = Network.IsLoggedIn() && login.IsFullLoginFlowComplete ? "LoggedIn" :
+                        login.IsFullLoginFlowComplete ? "Disconnected" : "LoggingIn";
+                if (sample.Login == "LoggedIn") ReadGame(sample);
+            }
+            catch (Exception ex) { Warn(ex); }
+            if (sample.Login == "LoggedIn")
+            {
+                try { sample.Progress = track.Read(out var gain); sample.Gain = gain; }
+                catch (Exception ex) { Warn(ex); }
+                if (ranks == null || now >= nextRankRead)
+                {
+                    ranks = ReadRanks();
+                    nextRankRead = now + 3000;
+                }
+                sample.Ranks = ranks;
+            }
+            else ranks = null;
+            string state = sample.Login + "/" + sample.Scene + "/" + sample.State + "/" + sample.Mode + "/" + sample.Rating;
+            bool loginChanged = previousLogin != sample.Login;
+            bool matchEnded = previousState == "InGame" && sample.State == "Results";
+            bool xpChanged = sample.Progress != null && (previousTrack != sample.Progress.TrackId || previousTotal != sample.Progress.TotalXp);
+            if (terminal) return;
+            if (loginChanged) client.Publish("Login", sample);
+            if (matchEnded) client.Publish("MatchEnd", sample);
+            if (sample.Gain != null) client.Publish("XpGain", sample);
+            if (client.TakeRefreshRequest() || now >= nextReport || previous != state || xpChanged || sample.Gain != null)
+            {
+                client.Publish("Status", sample);
+                nextReport = now + 3000;
+                previous = state;
+                previousLogin = sample.Login;
+                previousState = sample.State;
+                if (sample.Progress != null)
+                {
+                    previousTrack = sample.Progress.TrackId;
+                    previousTotal = sample.Progress.TotalXp;
+                }
+            }
+        }
+
+        private Rankings ReadRanks()
+        {
+            var result = new Rankings();
+            try { result.Mercenary = NetCache.Get()?.GetNetObject<NetCache.NetCacheMercenariesPlayerInfo>()?.PvpRating; }
+            catch (Exception ex) { Warn(ex); }
+            try
+            {
+                var mgr = RankMgr.Get();
+                if (mgr?.HasLocalPlayerMedalInfo != true) return result;
+                var medals = mgr.GetLocalPlayerMedalInfo();
+                result.Standard = ReadRank(medals, PegasusShared.FormatType.FT_STANDARD);
+                result.Wild = ReadRank(medals, PegasusShared.FormatType.FT_WILD);
+                result.Twist = ReadRank(medals, PegasusShared.FormatType.FT_TWIST);
+                result.Classic = ReadRank(medals, PegasusShared.FormatType.FT_CLASSIC);
+            }
+            catch (Exception ex) { Warn(ex); }
+            return result;
+        }
+
+        private static Rank ReadRank(MedalInfoTranslator medals, PegasusShared.FormatType format)
+        {
+            try
+            {
+                var medal = medals?.GetCurrentMedal(format);
+                if (medal == null || !medal.IsValid()) return null;
+                bool legend = medal.IsLegendRank();
+                return new Rank { Legend = legend, Name = legend ? "传说 " + medal.legendIndex : medal.GetRankName() };
+            }
+            catch (Exception) { return null; } // Some formats are not available every season.
+        }
+
+        private static void ReadGame(Sample sample)
+        {
+            var scene = SceneMgr.Get();
+            var mgr = GameMgr.Get();
+            if (scene == null || mgr == null) return;
+            var mode = scene.GetMode();
+            sample.Scene = mode.ToString();
+            sample.Mode = mgr.GetGameType().ToString();
+            if (mgr.IsFindingGame()) sample.State = "Matchmaking";
+            else if (mode == SceneMgr.Mode.GAMEPLAY)
+            {
+                var game = GameState.Get();
+                if (game != null && game.IsGameCreatedOrCreating()) sample.State = game.IsGameOver() ? "Results" : "InGame";
+            }
+            else if (mode == SceneMgr.Mode.HUB || mode == SceneMgr.Mode.BACON) sample.State = "Lobby";
+            if (mode == SceneMgr.Mode.BACON || mgr.GetGameType() == PegasusShared.GameType.GT_BATTLEGROUNDS)
+                sample.Rating = BaconLobbyMgr.Get()?.GetBattlegroundsActiveGameModeRating();
+        }
+
+        private void OnDestroy()
+        {
+            if (!ReferenceEquals(instance, this)) return;
+            instance = null;
+            Unlisten();
+            try { harmony?.UnpatchSelf(); }
+            finally { client?.Dispose(); }
+        }
+    }
+}

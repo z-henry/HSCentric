@@ -81,7 +81,7 @@ namespace HSCentric
 							enable = iter.Enable,
 							name = iter.ID,
 							level = string.Format("等级:{0} 经验{1}", iter.XP.Level, iter.XP.ProgressXP),
-							xp = iter.XP.TotalXP,
+							xp = iter.DailyStats.Checkpoint?.TotalXp ?? iter.XP.TotalXP,
 							pvp_rate = iter.MercPvpRate,
 							classic_rate = iter.ClassicRate,
 						});

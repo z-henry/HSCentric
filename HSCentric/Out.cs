@@ -50,6 +50,9 @@ namespace HSCentric
 			log4net.Config.BasicConfigurator.Configure(repository, appender);
 		}
 
+		internal static void ProbeInfo(string message) => Info("[Probe] " + message);
+		internal static void ProbeError(string message) => Error("[Probe] " + message);
+
 		public static void Info(string message)
 		{
 			Logger.Info(message);

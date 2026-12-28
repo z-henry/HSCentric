@@ -2,7 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 using System.Reflection;
+using System.Net;
+using System.Net.Sockets;
+using HSCentric.Probe;
 using System.Threading;
 using System.Xml;
 using HSCentric;
@@ -11,12 +15,9 @@ using HSCentric.Const;
 // Invoke only through test-account-pause.ps1 with an isolated, empty configuration.
 internal static class AccountPauseTests
 {
-    const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-    static readonly PropertyInfo Session = typeof(HSUnit).GetProperty("LogSession", Hidden);
     static readonly string Root = Path.GetFullPath("game");
     static readonly string Config = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile;
-    const string Error = "E 00:12:45.3111776 [] Battle.net logon failed with error ERROR_GAME_ACCOUNT_SUSPENDED (source)\n";
-
+    static int updateRequests;
     static void Check(bool value, string name)
     {
         if (!value) throw new Exception(name);
@@ -33,72 +34,240 @@ internal static class AccountPauseTests
         return unit;
     }
 
-    static void SetPath(HSUnit u, string path)
+    static PauseKind Kind(HSUnit u) => u.Pause;
+    static DateTime? Until(HSUnit u) => u.PauseUntilUtc;
+
+    static Message Attach(HSUnit u, int port)
     {
-        var dir = Directory.CreateDirectory(Path.Combine(Root, "BepInEx", "config", u.ID));
-        File.WriteAllText(Path.Combine(dir.FullName, "HsMod.cfg"), "[开发]\n炉石日志 = " + path + "\n");
+        var child = new ProcessStartInfo { UseShellExecute = false };
+        u.Session = new GameSession(child, u.ID, port) { Pid = 4242 + u.HSModPort };
+        var hello = Message.Create("Register", child.EnvironmentVariables[Wire.SessionEnv]);
+        hello.Pid = u.Session.Pid;
+        hello.AccountId = child.EnvironmentVariables[Wire.IdEnv];
+        hello.Credential = child.EnvironmentVariables[Wire.KeyEnv];
+        return hello;
     }
 
-    static PauseKind Kind(HSUnit u) => (PauseKind)typeof(HSUnit).GetProperty("Pause", Hidden).GetValue(u);
-    static DateTime? Until(HSUnit u) => (DateTime?)typeof(HSUnit).GetProperty("PauseUntilUtc", Hidden).GetValue(u);
+    static TcpClient Connect(int port)
+    {
+        var socket = new TcpClient { NoDelay = true, ReceiveTimeout = 4000, SendTimeout = 4000 };
+        socket.Connect(IPAddress.Loopback, port);
+        return socket;
+    }
+
+    static void ReceiveAck(NetworkStream stream, Message m)
+    {
+        var reply = Wire.Read(stream);
+        if (reply.Type != "Ack" || reply.SessionId != m.SessionId || reply.Seq != m.Seq)
+            throw new InvalidDataException("Wrong ACK");
+    }
+
+    static void Exchange(NetworkStream stream, Message m)
+    {
+        Wire.Write(stream, m);
+        ReceiveAck(stream, m);
+    }
+
+    static bool Rejected(int port, Message hello)
+    {
+        using (var client = Connect(port))
+        {
+            var stream = client.GetStream();
+            Wire.Write(stream, hello);
+            try { return stream.ReadByte() < 0; }
+            catch (IOException e) { return (e.InnerException as SocketException)?.SocketErrorCode == SocketError.ConnectionReset; }
+        }
+    }
+
+    static Sample Status(long frame, int total, int quest = 0) => new Sample {
+        FrameCount = frame, State = "InGame", Scene = "GAMEPLAY", Login = "LoggedIn",
+        Progress = new Progress { TrackId = 41, Level = 2, Xp = total - 100, TotalXp = total,
+            SessionXp = new Sources { Quest = quest }, LastGainSeq = quest > 0 ? 1 : 0 }
+    };
+
+    // Exercise the shipped DLL's reduced Json.NET settings against the actual controller codec.
+    static void TestProbeCodec()
+    {
+        var probe = Assembly.LoadFrom("HSCentric.Probe.dll");
+        var wire = probe.GetType("HSCentric.Probe.Wire", true);
+        var type = probe.GetType("HSCentric.Probe.Message", true);
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        var sample = Status(8, 200, 50);
+        sample.CapturedUtc = DateTime.UtcNow;
+        sample.Ranks = new Rankings { Standard = new Rank { Name = "测试", Legend = false } };
+        var message = Message.Create("XpGain", "codec", 7, sample);
+        var dto = Newtonsoft.Json.JsonConvert.DeserializeObject(Newtonsoft.Json.JsonConvert.SerializeObject(message), type);
+        using (var bytes = new MemoryStream())
+        {
+            wire.GetMethod("Write", flags).Invoke(null, new object[] { bytes, dto });
+            bytes.Position = 0;
+            var actual = Wire.Read(bytes);
+            Check(actual.Seq == 7 && actual.Data.CapturedUtc == sample.CapturedUtc && actual.Data.Progress.SessionXp.Quest == 50 &&
+                actual.Data.Ranks.Standard.Name == "测试", "shipped probe sends XP, timestamp and ranks to controller");
+            bytes.SetLength(0);
+            Wire.Write(bytes, Message.Create("Ack", "codec", 7));
+            bytes.Position = 0;
+            var ack = wire.GetMethod("Read", flags).Invoke(null, new object[] { bytes });
+            Check((long)type.GetProperty("Seq").GetValue(ack) == 7 && (string)type.GetProperty("SessionId").GetValue(ack) == "codec" &&
+                (string)type.GetProperty("Type").GetValue(ack) == "Ack", "shipped probe accepts controller ACK");
+        }
+    }
+
+    static void TestRetry()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using (var transport = new ProbeClient(port, "test", 99, "launch", "key"))
+            {
+                transport.Publish("XpGain", Status(5, 150, 50));
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    if (!SpinWait.SpinUntil(() => listener.Pending(), 5500)) throw new Exception("No registration");
+                    using (var socket = listener.AcceptTcpClient())
+                    {
+                        socket.ReceiveTimeout = 3000;
+                        var stream = socket.GetStream();
+                        var hello = Wire.Read(stream);
+                        Check(hello.Type == "Register" && hello.Seq == 0 && hello.AccountId == "test" && hello.Pid == 99,
+                            "registration on connection " + (pass + 1));
+                        Wire.Write(stream, Message.Create("Ack", hello.SessionId));
+                        var gain = Wire.Read(stream);
+                        Check(gain.Type == "XpGain" && gain.Seq == 1 && gain.SessionId == "launch" && gain.Credential == null,
+                            "reliable event keeps its sequence, no key in payload, attempt " + (pass + 1));
+                        if (pass == 0) continue; // close without ACK
+                        Wire.Write(stream, Message.Create("Ack", hello.SessionId, gain.Seq));
+                        transport.Publish("Status", Status(6, 150, 50));
+                        Check(Wire.Read(stream).Type == "Status" && transport.TakeRefreshRequest(),
+                            "ACK unblocks queue and reconnect requests a fresh status");
+                    }
+                }
+            }
+        }
+        finally { listener.Stop(); }
+    }
+
     static void Detect(HSUnitManager manager)
     {
         Check(manager.GetHSUnits().Count == 0, "empty isolated config");
+        TestProbeCodec();
+        TestRetry();
         var owner = Account("owner", 57600, true);
-        var other = Account("other", 57601, false);
+        var other = Account("other", 57601, true);
         var off = Account("off", 57602, false);
-        var all = new[] { owner, other, off };
-        foreach (var unit in all) manager.Add(unit);
-        var launch = DateTime.UtcNow.AddSeconds(-5);
-        var dir = Directory.CreateDirectory(Path.Combine(Root, "Logs", launch.ToLocalTime().ToString("'Hearthstone_'yyyy_MM_dd_HH_mm_ss"))).FullName;
-        var path = dir.Replace(@"\Logs\", @"/Hearthstone_Data/../Logs\");
-        var log = Path.Combine(dir, "BattleNet.log");
-        object NewSession(string previous = null) => Activator.CreateInstance(Session.PropertyType, Hidden, null,
-            new object[] { owner.HSPath, previous, launch }, null);
-        bool Match(object s) => (bool)Session.PropertyType.GetMethod("HasSuspension", Hidden).Invoke(s, new object[] { owner, all });
-        var session = NewSession();
-        Check(!Match(session), "missing assignment");
-        SetPath(owner, path);
-        Check(!Match(session), "missing BattleNet.log");
-        File.WriteAllText(log, "Auth, Auth_Logon, 53\nERROR_GAME_ACCOUNT_SUSPENDED_OTHER\n");
-        Check(!Match(session), "numeric status and longer symbols ignored");
-        File.AppendAllText(log, Error);
-        Check(Match(session), "append detected in a fresh per-account directory");
-        Check(!Match(NewSession(dir)), "previous launch ignored even with a different path spelling");
-        SetPath(other, dir.ToUpperInvariant());
-        var shared = NewSession();
-        Check(!Match(shared), "multiple accounts claim the same directory");
-        SetPath(other, "");
-        Check(!Match(shared), "shared log remains ambiguous after a config rewrite");
-        var stale = Directory.CreateDirectory(Path.Combine(Root, "Logs", "Hearthstone_2001_01_01_00_00_00")).FullName;
-        File.WriteAllText(Path.Combine(stale, "BattleNet.log"), Error);
-        SetPath(owner, stale);
-        Check(!Match(NewSession()), "stale directory with freshly written file ignored");
-        SetPath(owner, path);
-        File.WriteAllText(Path.Combine(dir, "Hearthstone.log"), "无法通过暴雪战网服务进行登录。请等待几分钟并再次尝试。\n");
-        for (int i = 1; i <= 3; ++i)
+        foreach (var unit in new[] { owner, other, off }) manager.Add(unit);
+        using (var server = new ProbeServer(manager, 0))
         {
-            var field = typeof(HSUnit).GetField("m_hsLogFileDir", Hidden);
-            field.SetValue(owner, dir);
-            manager.CheckLog();
-            Check(owner.Enable && Kind(owner) == PauseKind.None && (string)field.GetValue(owner) == "",
-                "generic failure " + i + " closes only this attempt without a confirmed session");
+            int port = server.Port;
+            var hello = Attach(owner, port);
+            var otherHello = Attach(other, port);
+            string key = hello.Credential;
+            hello.Credential = "wrong";
+            Check(Rejected(port, hello), "wrong launch key rejected");
+            hello.Credential = key;
+            hello.Pid++;
+            Check(Rejected(port, hello), "wrong PID rejected");
+            hello.Pid--;
+            hello.AccountId = other.ID;
+            Check(Rejected(port, hello), "another account cannot claim a session");
+            hello.AccountId = owner.ID;
+            hello.Version++;
+            Check(Rejected(port, hello), "incompatible protocol rejected");
+            hello.Version--;
+            using (var bad = Connect(port))
+            {
+                var stream = bad.GetStream();
+                stream.Write(new byte[] { 0, 1, 0, 1 }, 0, 4);
+                Check(stream.ReadByte() < 0, "oversized message rejected before body read");
+            }
+            bool Wait(Func<bool> condition) => SpinWait.SpinUntil(() => manager.Access(units => condition()), 5000);
+            using (var transport = new ProbeClient(port, other.ID, otherHello.Pid, otherHello.SessionId, otherHello.Credential))
+            using (var first = Connect(port))
+            {
+                var stream = first.GetStream();
+                Exchange(stream, hello);
+                var s = owner.Session;
+                var delayed = Status(1, 100);
+                delayed.CapturedUtc = DateTime.UtcNow.AddSeconds(-20);
+                Exchange(stream, Message.Create("Login", s.Id, 1, delayed));
+                Check(!s.Fresh(DateTime.UtcNow), "replaying an old frame does not restore fresh status");
+                transport.Publish("Login", Status(1, 200));
+                transport.Publish("Status", Status(2, 280, 80));
+                Wire.Write(stream, Message.Create("Status", s.Id, 2, Status(2, 175)));
+                Check(Wait(() => owner.TotalGaintXP == 75 && other.TotalGaintXP_Quest == 80), "two real connections on one port remain isolated");
+                Check(owner.HistoricalStats.UnknownXp == 75 && owner.HistoricalStats.BattleXp == 0, "unattributed gain is unknown");
+                var gain = Message.Create("XpGain", s.Id, 3, Status(3, 175, 75));
+                gain.Data.Gain = new Gain { Source = "Quest", Amount = 75, EndTotal = 175 };
+                Exchange(stream, gain);
+                Exchange(stream, gain);
+                Check(owner.TotalGaintXP == 75 && owner.TotalGaintXP_Quest == 75 && owner.HistoricalStats.UnknownXp == 0, "late and duplicate XP event");
+                Check(s.Label(DateTime.UtcNow) == "对局中" && s.Label(s.FrameAt.AddSeconds(16)) == "未知" &&
+                    s.Label(s.FrameAt.AddSeconds(61)) == "疑似卡死", "main-thread freshness thresholds");
+                long oldConnection = s.Connection;
+                using (var second = Connect(port))
+                {
+                    var next = second.GetStream();
+                    Exchange(next, hello);
+                    Check(!s.Fresh(DateTime.UtcNow) && !manager.AcceptSample(s, oldConnection,
+                        Message.Create("Login", s.Id, 4, new Sample { Login = "Failed", ErrorCode = Wire.Suspended })),
+                        "reconnect needs a fresh sample and fences the old connection");
+                    Exchange(next, gain);
+                    var match = Message.Create("MatchEnd", s.Id, 4, Status(4, 175, 75));
+                    Exchange(next, match);
+                    Exchange(next, match);
+                    Check(s.Matches == 1 && owner.TotalGaintXP == 75, "replay after reconnect and match deduplication");
+                    Exchange(next, Message.Create("Login", s.Id, 5, new Sample { FrameCount = 5, Login = "Failed" }));
+                    Check(owner.Enable && s.Label(DateTime.UtcNow) == "未知", "missing evidence never triggers a pause");
+                }
+                Check(Wait(() => !s.Online) && s.Label(DateTime.UtcNow) == "未知", "closed connection clears live state immediately");
+            }
+
+            void Failure(string error)
+            {
+                var start = Attach(owner, port);
+                using (var socket = Connect(port))
+                {
+                    var stream = socket.GetStream();
+                    Exchange(stream, start);
+                    Exchange(stream, Message.Create("Login", start.SessionId, 1, new Sample {
+                        FrameCount = 1, Login = "Failed", ErrorCode = error
+                    }));
+                }
+                if (!Wait(() => owner.Session == null)) throw new Exception("Failed session was not closed");
+            }
+            for (int i = 1; i <= 3; ++i)
+            {
+                Failure(i == 1 ? "ERROR_GAME_ACCOUNT_SUSPENDED_OTHER" : "ERROR_LOGON_FAILED");
+                Check(owner.Enable && Kind(owner) == PauseKind.None, "generic failure " + i + " only closes the attempt");
+            }
+            var before = DateTime.UtcNow;
+            Failure(Wire.Suspended);
+            var due = Until(owner);
+            Check(!owner.Enable && Kind(owner) == PauseKind.Suspended && due >= before.AddHours(24) &&
+                due <= DateTime.UtcNow.AddHours(24), "first exact suspension pauses for 24 hours");
+            Check(Rejected(port, hello) && due == Until(owner) && other.Enable && Kind(other) == PauseKind.None,
+                "stale launch cannot extend pause or affect another account");
+            Check(updateRequests == 0, "neither ordinary failures nor suspensions request an update");
+            var version = Attach(other, port);
+            using (var socket = Connect(port))
+            {
+                Exchange(socket.GetStream(), version);
+                Exchange(socket.GetStream(), Message.Create("Login", version.SessionId, 1, new Sample {
+                    FrameCount = 1, Login = "Failed", ErrorCode = Wire.BadVersion
+                }));
+            }
+            Check(Wait(() => updateRequests == 1) && other.Enable && other.Pause == PauseKind.None,
+                "an explicit version error invokes only the simulated update callback");
+            manager.RecoverAfterUpdated();
+            manager.SetPause(0, 8);
+            manager.SetPause(1, 8);
+            Check(due == Until(owner) && Kind(other) == PauseKind.Manual, "manual pause cannot shorten a confirmed suspension");
+            manager.Release();
+            Check(!File.ReadAllText(Config).Contains(key), "launch key is not persisted");
+            File.WriteAllText("deadline.txt", due.Value.ToString("O"));
         }
-        Session.SetValue(owner, NewSession());
-        var before = DateTime.UtcNow;
-        // With no running PID, the normal scheduler must check the last log before it can relaunch.
-        manager.Check();
-        var due = Until(owner);
-        Check(!owner.Enable && Kind(owner) == PauseKind.Suspended && due >= before.AddHours(24) &&
-            due <= DateTime.UtcNow.AddHours(24) && Session.GetValue(owner) == null, "first confirmed error pauses exactly the owner for 24h");
-        manager.CheckLog();
-        Check(due == Until(owner) && Kind(other) == PauseKind.None, "repeat scan cannot extend the pause or affect another account");
-        var pause = typeof(HSUnitManager).GetMethod("SetPause", Hidden, null, new[] { typeof(int), typeof(int) }, null);
-        pause.Invoke(manager, new object[] { 0, 8 });
-        pause.Invoke(manager, new object[] { 1, 8 });
-        Check(due == Until(owner) && Kind(other) == PauseKind.Manual, "manual pause cannot shorten a confirmed suspension");
-        manager.Release();
-        File.WriteAllText("deadline.txt", due.Value.ToString("O"));
     }
 
     static void Restart(HSUnitManager manager)
@@ -107,6 +276,8 @@ internal static class AccountPauseTests
         Check(Kind(units[0]) == PauseKind.Suspended && Until(units[0]).Value.ToString("O") == File.ReadAllText("deadline.txt") &&
             Kind(units[1]) == PauseKind.Manual && Until(units[1]) > DateTime.UtcNow.AddHours(7) &&
             !units[2].Enable && Kind(units[2]) == PauseKind.None, "restart preserves both deadlines and leaves ordinary disabled accounts alone");
+        Check(units[0].DailyStats.Checkpoint.TotalXp == 175 && units[0].TotalGaintXP_Quest == 75 &&
+            units[1].DailyStats.Checkpoint.TotalXp == 280 && units[1].TotalGaintXP_Quest == 80, "XP checkpoints survive process restart");
         File.Copy(Config, "paused.config");
         var doc = new XmlDocument();
         doc.Load(Config);
@@ -130,7 +301,7 @@ internal static class AccountPauseTests
         try
         {
             var manager = new HSUnitManager();
-            manager.Init(null, false);
+            manager.Init(() => Interlocked.Increment(ref updateRequests), false);
             switch (args.Single())
             {
                 case "detect": Detect(manager); break;

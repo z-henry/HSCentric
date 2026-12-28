@@ -250,12 +250,26 @@ namespace HSCentric
             bool configured = unit.Tasks.GetTasks().Count > 0;
             TaskUnit task = configured ? unit.CurrentTask : null;
             bool running = !runtime.SafeMode && unit.IsProcessAlive();
+            var session = unit.Session;
+            var utc = DateTime.UtcNow;
+            bool fresh = running && session?.Fresh(utc) == true;
+            var ranks = fresh ? session.Ranks : null;
+            var rank = configured ? HSUnit.RankFor(ranks, unit.Tasks.GetScheduledTask().Mode) : null;
+            var gameStatus = new {
+                connected = running && session?.Online == true, fresh,
+                lastFrameAt = running && session?.Frame > 0 ? (DateTime?)session.FrameAt : null,
+                login = fresh ? session.Login : null, state = fresh ? session.State : null,
+                progress = fresh ? session.Progress : null,
+                scene = fresh ? session.Scene : null, mode = fresh ? session.Mode : null,
+                rating = fresh ? session.Rating : null, matches = fresh ? (int?)session.Matches : null, ranks,
+                errorCode = fresh ? session.Error : null
+            };
             string status = unit.Pause == PauseKind.Suspended ? "封禁" : unit.Pause == PauseKind.Manual ? "暂停" :
-                !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? "运行中" : unit.IsActive() ? "等待启动" : "等待时段";
+                !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? (session?.Label(utc) ?? "未知") : unit.IsActive() ? "等待启动" : "等待时段";
             string pauseKind = unit.Pause == PauseKind.Suspended ? "suspended" : unit.Pause == PauseKind.Manual ? "manual" : null;
             return new { id = unit.ID, enable = unit.Enable, status, running, pauseKind, pauseUntil = unit.PauseUntilUtc,
-                level = unit.XP.Level, xp = unit.XP.ProgressXP, totalXp = unit.XP.TotalXP,
-                xpRate = unit.XPRate, todayStats = unit.DailyStats.Get(DateTime.Today).Summary(), pvpRate = unit.MercPvpRate, classicRate = unit.ClassicRate, currentTask = TaskInput.From(task),
+                gameStatus, level = unit.XP.Level, xp = unit.XP.ProgressXP, totalXp = unit.DailyStats.Checkpoint?.TotalXp ?? unit.XP.TotalXP,
+                xpRate = unit.XPRate, todayStats = unit.DailyStats.Get(DateTime.Today).Summary(), pvpRate = ranks?.Mercenary, classicRate = rank?.Name, currentTask = TaskInput.From(task),
                 tasks = unit.Tasks.GetTasks().Select(TaskInput.From).ToArray(), switchTask = unit.Tasks.SwitchTask,
                 wakeTime = configured && !runtime.SafeMode ? (DateTime?)unit.BasicConfigValue.mercCacheConfig.awakeTime : null };
         }

@@ -12,6 +12,7 @@ namespace HSCentric
         private readonly object logLock = new object();
         private readonly Queue<LogEntry> logs = new Queue<LogEntry>();
         private Thread worker;
+        private ProbeServer probeServer;
         private long sequence;
         internal bool SafeMode { get; }
         internal string SessionId { get; } = Guid.NewGuid().ToString("N");
@@ -28,6 +29,17 @@ namespace HSCentric
         }
         internal void Start()
         {
+            // Bind before recovering processes so a port conflict never kills running games.
+            if (!SafeMode)
+            {
+                string configured = ConfigurationManager.AppSettings["probe_port"];
+                int port = HSCentric.Probe.Wire.DefaultPort;
+                if (!string.IsNullOrWhiteSpace(configured) &&
+                    (!int.TryParse(configured, out port) || port < 1024 || port > 65535))
+                    throw new ConfigurationErrorsException("probe_port 须为 1024 到 65535。");
+                probeServer = new ProbeServer(HSUnitManager.Get(), port);
+                Out.ProbeInfo($"已监听 127.0.0.1:{probeServer.Port}");
+            }
             UpdateManger.Get().Init(HSUnitManager.Get().RecoverAfterUpdated, BattleNetPath);
             HSUnitManager.Get().Init(UpdateManger.Get().Start, !SafeMode);
             if (!SafeMode)
@@ -41,17 +53,17 @@ namespace HSCentric
         }
         private void Run()
         {
-            DateTime nextLog = DateTime.Now;
+            DateTime nextSave = DateTime.Now;
             while (!stop.WaitOne(0))
             {
                 Checking = true;
                 try
                 {
                     HSUnitManager.Get().Check();
-                    if (DateTime.Now >= nextLog)
+                    if (DateTime.Now >= nextSave)
                     {
-                        HSUnitManager.Get().CheckLog();
-                        nextLog = DateTime.Now.AddMinutes(1);
+                        HSUnitManager.Get().SavePeriodicState();
+                        nextSave = DateTime.Now.AddMinutes(1);
                     }
                 }
                 catch (Exception ex) { Out.Error("检测失败：" + ex.Message); }
@@ -86,6 +98,7 @@ namespace HSCentric
         {
             stop.Set();
             if (worker != null) worker.Join();
+            probeServer?.Dispose();
             UpdateManger.Get().Stop();
             MyRestFul.Rlease();
             if (Ready) HSUnitManager.Get().Release();

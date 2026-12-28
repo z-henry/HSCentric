@@ -24,7 +24,7 @@
       <section class="accounts-section" id="accounts" aria-labelledby="accounts-title">
         <div class="section-heading"><h2 id="accounts-title">账号 <span id="account-count" class="count">—</span></h2><button class="primary" id="add-account">添加账号</button></div>
         <div class="list-toolbar"><label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="查找账号或模式" aria-label="查找账号或模式"></label><select id="filter" aria-label="筛选账号状态"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="manual">暂停</option><option value="suspended">封禁</option><option value="disabled">已停用</option><option value="running">运行中</option></select></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="账号状态表，点击整行展开账号详情"><table><thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">模式</th><th scope="col">时间段</th><th scope="col" class="numeric">战令</th><th scope="col" class="numeric">经验效率 <button type="button" class="rate-help" aria-label="经验效率说明：今日每小时经验，对战加任务加其他" title="今日经验效率：对战 + 任务 + 其他，单位 XP / 小时。无有效运行时长时显示 —。"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5.5M10 13.5v.5"/></svg></button></th></tr></thead><tbody id="account-rows"></tbody></table></div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="账号状态表，点击整行展开账号详情"><table><thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">模式</th><th scope="col">时间段</th><th scope="col" class="numeric">战令</th><th scope="col" class="numeric">经验效率 <button type="button" class="rate-help" aria-label="经验效率说明，今日每小时经验按来源分列" title="今日每小时 XP 按对局 + 任务 + 其他显示。成就、来源未知有增量时单列。无运行时长时显示 —。"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5.5M10 13.5v.5"/></svg></button></th></tr></thead><tbody id="account-rows"></tbody></table></div>
         <div id="list-empty" class="empty" role="status"><div class="empty-rule" aria-hidden="true"></div><h3>正在读取账号</h3><p>连接后端，加载运行配置。</p></div>
         <div class="list-foot"><span id="list-summary">等待数据</span><span id="selection-hint">点击任意一行，展开账号控制与经验统计</span></div>
       </section>
@@ -32,7 +32,7 @@
     </div>
     <div id="statistics-reveal" class="statistics-reveal" aria-hidden="true" inert><div class="statistics-clip"><section class="statistics-section" aria-labelledby="statistics-title">
       <div class="section-heading"><div class="heading-inline"><h2 id="statistics-title">效率趋势</h2><span id="statistics-account" class="muted"></span></div><span id="statistics-zone" class="muted"></span></div>
-      <div id="statistics-sources" class="statistics-sources" role="group" aria-labelledby="statistics-sources-title"><span id="statistics-sources-title">经验成分</span><label><input type="checkbox" name="xp-source" value="battleXp" checked>对局</label><label><input type="checkbox" name="xp-source" value="questXp">任务</label><label><input type="checkbox" name="xp-source" value="otherXp">其他</label><span id="statistics-source-summary" class="muted" role="status">当前统计：对局</span></div>
+      <div id="statistics-sources" class="statistics-sources" role="group" aria-labelledby="statistics-sources-title"><span id="statistics-sources-title">经验成分</span><label><input type="checkbox" name="xp-source" value="battleXp" checked>对局</label><label><input type="checkbox" name="xp-source" value="questXp">任务</label><label><input type="checkbox" name="xp-source" value="achievementXp">成就</label><label><input type="checkbox" name="xp-source" value="otherXp">其他</label><label><input type="checkbox" name="xp-source" value="unknownXp">来源未知</label><span id="statistics-source-summary" class="muted" role="status">当前统计：对局</span></div>
       <p id="statistics-status" class="field-help" role="status"></p><button id="statistics-retry" hidden>重新读取统计</button>
       <div id="statistics-metrics" class="metrics"></div>
       <div class="section-heading chart-heading"><h3>每日经验效率</h3><div class="period-controls" aria-label="曲线日期范围"><button data-period="7" class="primary" aria-pressed="true">近7天</button><button data-period="30" aria-pressed="false">近30天</button><button data-period="custom" aria-pressed="false">自定义</button></div></div>
@@ -41,8 +41,8 @@
       <div class="chart-legend"><span id="statistics-period"></span><span><i class="daily-line" aria-hidden="true"></i>每日效率 <i class="average-line" aria-hidden="true"></i>区间加权效率</span></div>
       <div id="efficiency-chart" class="chart-scroll" tabindex="0" role="region" aria-label="每日效率曲线，可横向滚动"></div>
       <p id="chart-readout" class="chart-readout">悬停或聚焦数据点，查看当日经验和运行时长。</p>
-      <p class="statistics-note">效率 = 所选成分的累计经验增量 ÷ 累计运行小时。汇总、曲线与明细使用相同成分；运行时长保持不变。近7天包含今天；无运行时长的日期留空，今天持续统计。</p>
-      <p id="statistics-legacy" class="statistics-note" hidden>历史累计包含升级前的旧记录，旧记录无法还原日期，不计入日曲线。</p>
+      <p class="statistics-note">效率 = 所选成分的经验增量 ÷ 运行小时。缺少明细的增量计入「来源未知」，收到明细后自动归类。勾选全部成分可查看总增量。近 7 天包含今天，无运行时长的日期留空。</p>
+      <p id="statistics-legacy" class="statistics-note" hidden>历史累计包含无法确定日期的记录，如升级前的累计经验或跨日离线增量。这部分不计入日曲线。</p>
       <div class="section-heading"><h3>每日明细</h3><button id="statistics-expand" class="quiet" hidden>展开全部日期</button></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="每日经验统计明细"><table><thead><tr><th scope="col">日期</th><th scope="col" class="numeric">经验增量</th><th scope="col" class="numeric">运行时长</th><th scope="col" class="numeric">效率 / 小时</th><th scope="col" class="numeric">状态</th></tr></thead><tbody id="statistics-rows"></tbody></table></div>
     </section></div></div>

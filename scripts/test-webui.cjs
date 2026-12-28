@@ -34,7 +34,7 @@ async function checkLogLevels(browser) {
   check('empty error view disables export', await page.locator('#log-lines .log-empty').isVisible() && await download.isDisabled());
   await page.locator('#log-pause').click();
   add('Error', '[B] 无法通过暴雪战网服务进行登录');
-  add('Info', '[A] 检测到封禁（ERROR_GAME_ACCOUNT_SUSPENDED），暂停24小时至：2026-12-29 00:00:00');
+  add('Info', '[Probe] [A] 检测到封禁（ERROR_GAME_ACCOUNT_SUSPENDED），暂停24小时至：2026-12-29 00:00:00');
   add('Info', '[B] 已恢复启用');
   add('Debug', '[B] 更新经验效率');
   await lines.nth(1).waitFor();

@@ -79,12 +79,7 @@ namespace HSCentric.Const
 
 	public enum FILE_TYPE
 	{
-		佣兵日志,
-		佣兵对局日志,
-		兄弟日志,
 		佣兵配置,
-		炉石日志,
-		酒馆日志,
 		酒馆配置,
 		Total,
 	}
