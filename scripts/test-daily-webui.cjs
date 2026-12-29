@@ -55,6 +55,9 @@ async function stop() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && /Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await page.goto(base); await page.locator('#account-rows tr').first().waitFor();
+  const startupLog = page.locator('#log-lines .log-line').filter({ hasText: '安全模式' });
+  await startupLog.first().waitFor();
+  check('backend log reaches the Web UI once', await startupLog.count() === 1);
   check('seven account columns with event progress and no selected row', await page.locator('#accounts thead th').count() === 7 &&
     await page.locator('#accounts thead th').nth(5).textContent() === '活动通行证' && !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
   check('efficiency help and no motion checkbox', (await page.locator('.rate-help').getAttribute('title')).includes('对局 + 任务 + 其他') && await page.locator('.preview-motion').count() === 0);

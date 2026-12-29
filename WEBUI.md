@@ -4,12 +4,15 @@ HSCentric 以 Windows C# 后端提供本机 HTTP 服务，浏览器负责全部�
 
 ## 构建与运行
 
-安装 Visual Studio / Build Tools 的 .NET 桌面开发组件及 .NET Framework 4.8 targeting pack。仓库现有 `packages/` 提供中控依赖，游戏插件另需同级 `HsMod/HsMod` 工程的编译引用。详见 [HSCentric.Probe 接入说明](HSCentric.Probe.md)。
+安装 Visual Studio / Build Tools 的 .NET 桌面开发组件及 .NET Framework 4.8 targeting pack。首次构建或依赖版本更新后，在 Visual Studio 开发人员 PowerShell 中按 `HSCentric/packages.config` 还原依赖。游戏插件另需同级 `HsMod/HsMod` 工程的编译引用。详见 [HSCentric.Probe 接入说明](HSCentric.Probe.md)。
 
 ```powershell
+msbuild .\HSCentric.sln /t:Restore /p:RestorePackagesConfig=true
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 .\artifacts\release\HSCentric.exe
 ```
+
+构建后运行 `scripts/test-log4net.ps1`，可在隔离目录检查新版中控与旧版 `default_runtime/HSCentric` 的日志组件加载、中文日志和重启追加。该测试不会启动游戏。
 
 直接启动程序与 `start.bat` 的行为一致，默认使用 `--host=* --port=17321 --no-browser`：监听端口 17321，允许局域网访问，不自动打开浏览器。本机可手动打开 `http://127.0.0.1:17321/`。沿用原项目的管理员运行清单，以便 HTTP 监听和原有游戏进程操作。
 
