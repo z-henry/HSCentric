@@ -69,6 +69,7 @@ namespace HSCentric
         public string HbPath { get; set; }
         public int HsModPort { get; set; }
         public bool SwitchTask { get; set; }
+        public bool? RewardSleep { get; set; }
         public List<TaskInput> Tasks { get; set; }
         public TaskInput SpecialTask { get; set; }
 
@@ -98,6 +99,12 @@ namespace HSCentric
                 throw new ApiException(400, "传统替代模式需要填写 HearthBuddy 路径。");
             // Saving unrelated settings must not clear a pending timed pause.
             if (result.Enable != Enable) result.Enable = Enable;
+            if (RewardSleep.HasValue && RewardSleep.Value != result.RewardSleep)
+            {
+                result.RewardSleep = RewardSleep.Value;
+                if (result.RewardSleep && result.Rewards.EventAtUtc == default(DateTime))
+                    result.Rewards.LastWakeUtc = DateTime.UtcNow;
+            }
             result.ID = Id; result.HSPath = HsPath.Trim(); result.HBPath = (HbPath ?? "").Trim();
             result.HSModPort = HsModPort; result.Tasks = tasks;
             if (!string.IsNullOrWhiteSpace(Token)) result.Token = Token.Trim();
@@ -107,13 +114,13 @@ namespace HSCentric
         internal static AccountInput From(HSUnit unit)
         {
             return new AccountInput { Id = unit.ID, Enable = unit.Enable, HsPath = unit.HSPath, HbPath = unit.HBPath, HsModPort = unit.HSModPort,
-                SwitchTask = unit.Tasks.SwitchTask, Tasks = unit.Tasks.GetTasks().Select(TaskInput.From).ToList(), SpecialTask = TaskInput.From(unit.Tasks.GetTaskSpec()),
+                SwitchTask = unit.Tasks.SwitchTask, RewardSleep = unit.RewardSleep, Tasks = unit.Tasks.GetTasks().Select(TaskInput.From).ToList(), SpecialTask = TaskInput.From(unit.Tasks.GetTaskSpec()),
                 Token = "", Revision = Fingerprint(unit) };
         }
 
         internal static string Fingerprint(HSUnit unit)
         {
-            var value = new { unit.ID, unit.Enable, unit.Pause, unit.PauseUntilUtc, unit.Token, unit.HSPath, unit.HBPath, unit.HSModPort, unit.Tasks.SwitchTask,
+            var value = new { unit.ID, unit.Enable, unit.Pause, unit.PauseUntilUtc, unit.Token, unit.HSPath, unit.HBPath, unit.HSModPort, unit.Tasks.SwitchTask, unit.RewardSleep,
                 Tasks = unit.Tasks.GetTasks().Select(TaskInput.From), Special = TaskInput.From(unit.Tasks.GetTaskSpec()) };
             using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(value))));
         }

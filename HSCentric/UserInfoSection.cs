@@ -44,6 +44,20 @@ namespace HSCentric
 	}
 	public class HSUnitElement : System.Configuration.ConfigurationElement
 	{
+		[ConfigurationProperty("reward_sleep", DefaultValue = false)]
+		public bool RewardSleep
+		{
+			get { return (bool)this["reward_sleep"]; }
+			set { this["reward_sleep"] = value; }
+		}
+
+		[ConfigurationProperty("reward_history", DefaultValue = "")]
+		public string RewardHistory
+		{
+			get { return (string)this["reward_history"]; }
+			set { this["reward_history"] = value; }
+		}
+
 		[ConfigurationProperty("pause_kind", IsRequired = false, DefaultValue = PauseKind.None)]
 		public PauseKind Pause
 		{

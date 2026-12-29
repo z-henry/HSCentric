@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <title>活动日历 · HSCentric</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/calendar.css">
+  <script type="module" src="/calendar.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#timeline">跳到活动时间轴</a>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="HSCentric 中控首页"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 5v22M26 5v22M6 16h20M12 10h8v12h-8z"/></svg><span>HSCentric <small id="app-version">中控</small></span></a>
+    <nav class="header-nav" aria-label="中控导航">
+      <a href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回主页</a>
+    </nav>
+    <div class="theme-switch" role="group" aria-label="外观"></div>
+  </header>
+  <main>
+    <div class="page-title">
+      <div><h1>活动日历</h1><p id="date">国服活动通行证 · 北京时间</p></div>
+      <div class="refresh-controls">
+        <span id="status" role="status">正在读取日历…</span>
+        <button class="primary" id="refresh" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg>
+          <span>重新抓取</span>
+        </button>
+      </div>
+    </div>
+    <div id="connection-error" class="notice error" role="alert" hidden><span></span><button id="retry">重新连接</button></div>
+    <p id="calendar-warning" class="notice error" role="alert" hidden></p>
+    <section id="timeline" aria-labelledby="timeline-title" aria-busy="true">
+      <div class="timeline-heading">
+        <h2 id="timeline-title">活动时间轴</h2>
+        <div id="filters" role="group" aria-label="按活动状态筛选">
+          <button data-filter="all" aria-pressed="true">全部 <span>–</span></button>
+          <button data-filter="active" aria-pressed="false">进行中 <span>–</span></button>
+          <button data-filter="upcoming" aria-pressed="false">即将开始 <span>–</span></button>
+          <button data-filter="ended" aria-pressed="false">已结束 <span>–</span></button>
+        </div>
+      </div>
+      <div id="chart"></div>
+      <div class="empty" id="empty"><h3>正在读取活动</h3><p></p></div>
+      <p class="timing-note">时间轴按国服公告日期展示。公告只给日期时，按北京时间首日 12:00 至结束日 00:00 判断，游戏内的准确时间优先。</p>
+    </section>
+    <section class="sources" aria-label="抓取信息">
+      <div><h3>数据来源</h3><p><a href="https://hs.blizzard.cn/news/" target="_blank" rel="noopener noreferrer">国服公告 ↗</a> <span id="wiki"></span></p></div>
+      <div><h3>上次成功抓取</h3><p id="updated" class="data">—</p></div>
+      <div><h3>下次自动抓取</h3><p id="next" class="data">—</p></div>
+    </section>
+    <footer><span>抓取只读取公开网页，不会启动游戏。</span><span id="automatic"></span></footer>
+  </main>
+</body>
+</html>

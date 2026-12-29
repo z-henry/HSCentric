@@ -5,12 +5,12 @@ using Blizzard.GameService.SDK.Client.Integration;
 using HarmonyLib;
 using PegasusUtil;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace HSCentric.Probe
 {
-    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.3")]
+    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.1.0")]
     [BepInProcess("Hearthstone.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
@@ -24,6 +24,9 @@ namespace HSCentric.Probe
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private long nextSample, nextReport, frame;
         private long nextRankRead;
+        private const string LobbyGate = "HSCentric.Probe.HoldMatch";
+        private long nextEventRead, nextUpcomingRead, heldUntil;
+        private EventTrack currentEvent, upcoming;
         private Rankings ranks;
         private string previous, previousLogin, previousState;
         private int previousTrack, previousTotal;
@@ -45,6 +48,7 @@ namespace HSCentric.Probe
             using (var process = Process.GetCurrentProcess())
                 client = new ProbeClient(port, account, process.Id, session, key);
             instance = this;
+            AppDomain.CurrentDomain.SetData(LobbyGate, new Func<bool>(HoldMatch));
             harmony = new Harmony(Info.Metadata.GUID);
             // Observe the original logon result before it can become a generic login
             // failure without ever reaching Network's error listeners.
@@ -171,6 +175,29 @@ namespace HSCentric.Probe
             Logger.LogWarning("[Probe] Partial status only: " + ex.GetType().Name);
         }
 
+        // Called on the game thread only after lobby maintenance. Re-read before each new queue.
+        private bool HoldMatch()
+        {
+            heldUntil = 0;
+            if (!client.RewardSleep) return false;
+            nextEventRead = nextReport = 0;
+            try
+            {
+                var global = Hearthstone.Progression.RewardTrackManager.Get()?
+                    .GetRewardTrack(Assets.Global.RewardTrackType.GLOBAL);
+                var model = global?.TrackDataModel;
+                if (model != null && model.Level > 0 && model.Level <
+                    (model.LevelHardCap > 0 ? model.LevelHardCap : track.GlobalMax)) return false;
+                var active = TrackReader.ReadEvent(false);
+                if (active?.State == "Active" && active.Level < active.MaxLevel) return false;
+                var evt = Hearthstone.Progression.RewardTrackManager.Get()?.GetCurrentEventRewardTrack();
+                if (global?.IsRewardClaimPending == true || evt?.IsRewardClaimPending == true) return true;
+                heldUntil = clock.ElapsedMilliseconds + 4500;
+            }
+            catch (Exception ex) { Warn(ex); }
+            return true;
+        }
+
         private void Update()
         {
             if (client == null || loginState.Failed) return;
@@ -191,6 +218,23 @@ namespace HSCentric.Probe
             {
                 try { sample.Progress = track.Read(out var gain); sample.Gain = gain; }
                 catch (Exception ex) { Warn(ex); }
+                if (now >= nextEventRead || previousState != sample.State)
+                {
+                    nextEventRead = now + 2500;
+                    currentEvent = null;
+                    try { currentEvent = TrackReader.ReadEvent(false); }
+                    catch (Exception ex) { Warn(ex); }
+                }
+                if (now >= nextUpcomingRead)
+                {
+                    nextUpcomingRead = now + (currentEvent == null ? 5000 : 60000);
+                    try { upcoming = TrackReader.ReadEvent(true); }
+                    catch (Exception ex) { Warn(ex); }
+                }
+                sample.EventTrack = currentEvent;
+                sample.Upcoming = upcoming;
+                sample.LobbyHeld = sample.State == "Lobby" && now < heldUntil && client.RewardSleep;
+                if (sample.State != "Lobby") heldUntil = 0;
                 if (ranks == null || now >= nextRankRead)
                 {
                     ranks = ReadRanks();
@@ -198,7 +242,7 @@ namespace HSCentric.Probe
                 }
                 sample.Ranks = ranks;
             }
-            else ranks = null;
+            else { ranks = null; currentEvent = upcoming = null; nextEventRead = nextUpcomingRead = heldUntil = 0; }
             string state = sample.Login + "/" + sample.Scene + "/" + sample.State + "/" + sample.Mode + "/" + sample.Rating;
             bool loginChanged = previousLogin != sample.Login;
             bool matchEnded = previousState == "InGame" && sample.State == "Results";
@@ -276,6 +320,7 @@ namespace HSCentric.Probe
         {
             if (!ReferenceEquals(instance, this)) return;
             instance = null;
+            AppDomain.CurrentDomain.SetData(LobbyGate, null);
             try { WatchLogin(null); } catch (Exception ex) { Warn(ex); }
             Unlisten();
             try { harmony?.UnpatchSelf(); }

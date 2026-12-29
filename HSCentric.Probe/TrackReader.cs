@@ -1,5 +1,6 @@
 using Hearthstone.Progression;
 using PegasusUtil;
+using System;
 
 namespace HSCentric.Probe
 {
@@ -7,6 +8,7 @@ namespace HSCentric.Probe
     internal sealed class TrackReader
     {
         private readonly TrackAccumulator tracker = new TrackAccumulator();
+        internal int GlobalMax { get; private set; }
 
         internal void Observe(RewardTrackXpNotification notification)
         {
@@ -40,8 +42,51 @@ namespace HSCentric.Probe
                 if (levels == null || levels.Count == 0) return null;
                 tracker.Load(reward.RewardTrackId, levels.ConvertAll(record => record.XpNeeded).ToArray());
                 if (tracker.TrackId != reward.RewardTrackId) return null;
+                GlobalMax = levels.Count;
             }
-            return tracker.Read(model.Level, model.Xp, model.XpNeeded, out latest);
+            var p = tracker.Read(model.Level, model.Xp, model.XpNeeded, out latest);
+            if (p != null) p.MaxLevel = model.LevelHardCap > 0 ? model.LevelHardCap : GlobalMax;
+            return p;
+        }
+
+        // These are already loaded, local game models. Never request a login or select a track here.
+        internal static EventTrack ReadEvent(bool upcoming)
+        {
+            var events = SpecialEventManager.Get();
+            var timing = EventTimingManager.Get();
+            var rewards = RewardTrackManager.Get();
+            if (events == null || timing?.HasReceivedEventTimingsFromServer != true ||
+                rewards?.HasReceivedRewardTracksFromServer != true) return null;
+            var record = upcoming ? events.GetUpcomingSpecialEvent(TimeSpan.FromDays(60)) : events.GetCurrentSpecialEvent(true);
+            var active = upcoming ? null : rewards.GetCurrentEventRewardTrack();
+            if (record == null || record.RewardTracks?.Count == 0)
+                return upcoming || active != null ? null : new EventTrack { State = "None" };
+            if (record.RewardTracks == null) return null;
+            var start = timing.GetEventStartTimeUtc(record.EventTiming);
+            var end = timing.GetEventEndTimeUtc(record.EventTiming);
+            if (!start.HasValue || !end.HasValue) return null;
+            var track = new EventTrack {
+                State = upcoming ? "Upcoming" : "Selecting", EventId = record.ID,
+                Name = record.DisplayName?.GetString(),
+                StartUtc = DateTime.SpecifyKind(start.Value, DateTimeKind.Utc),
+                EndUtc = DateTime.SpecifyKind(end.Value, DateTimeKind.Utc)
+            };
+            if (string.IsNullOrWhiteSpace(track.Name)) track.Name = "活动 " + record.ID;
+            if (!track.ValidWindow()) return null;
+            if (upcoming) return track.StartUtc > DateTime.UtcNow ? track : null;
+            if (!track.Contains(DateTime.UtcNow)) return null;
+            if (active == null) return track;
+            var model = active.TrackDataModel;
+            if (model == null || model.Expired || !record.RewardTracks.Exists(t => t.EventRewardTrackId == active.RewardTrackId))
+                return null;
+            track.State = "Active";
+            track.TrackId = active.RewardTrackId;
+            track.Level = model.Level;
+            track.MaxLevel = model.LevelHardCap > 0 ? model.LevelHardCap :
+                (global::GameUtils.GetRewardTrackLevelsForRewardTrack(active.RewardTrackId)?.Count ?? 0);
+            track.Xp = model.Xp;
+            track.XpRequired = Math.Max(0, model.XpNeeded);
+            return track.ValidAt(DateTime.UtcNow) ? track : null;
         }
     }
 }

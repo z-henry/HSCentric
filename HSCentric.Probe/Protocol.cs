@@ -19,6 +19,8 @@ namespace HSCentric.Probe
         public string Credential { get; set; }
         public long Seq { get; set; }
         public Sample Data { get; set; }
+        // Negotiate status replies at registration. Legacy probes never wait for a status ACK.
+        public bool? RewardSleep { get; set; }
 
         internal static Message Create(string type, string session, long seq = 0, Sample data = null) =>
             new Message { Version = Wire.Version, Type = type, SessionId = session, Seq = seq, Data = data };
@@ -37,7 +39,38 @@ namespace HSCentric.Probe
         public int? Rating { get; set; }
         public Rankings Ranks { get; set; }
         public Progress Progress { get; set; }
+        public EventTrack EventTrack { get; set; }
+        public EventTrack Upcoming { get; set; }
+        public bool LobbyHeld { get; set; }
         public Gain Gain { get; set; }
+    }
+
+    // null means loading/unavailable. Only an explicit None means the server has no event.
+    [Serializable]
+    internal sealed class EventTrack
+    {
+        public string State { get; set; }
+        public int EventId { get; set; }
+        public string NewsId { get; set; }
+        public int TrackId { get; set; }
+        public string Name { get; set; }
+        public DateTime StartUtc { get; set; }
+        public DateTime EndUtc { get; set; }
+        public int Level { get; set; }
+        public int MaxLevel { get; set; }
+        public int Xp { get; set; }
+        public int XpRequired { get; set; }
+
+        internal bool Contains(DateTime utc) => StartUtc <= utc && utc < EndUtc;
+        internal bool ValidWindow() => StartUtc.Kind == DateTimeKind.Utc && EndUtc.Kind == DateTimeKind.Utc &&
+            StartUtc < EndUtc && (EndUtc - StartUtc).TotalDays <= 120 && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 120;
+        internal bool ValidAt(DateTime utc) => State == "None" ? TrackId == 0 && Level == 0 :
+            ValidWindow() && Contains(utc) && (State == "Selecting" ? EventId > 0 && TrackId == 0 :
+                State == "Active" && TrackId > 0 && Level > 0 && MaxLevel >= Level && MaxLevel <= 10000 &&
+                Xp >= 0 && XpRequired >= 0);
+        internal bool Same(EventTrack other) => other != null && State == other.State && TrackId == other.TrackId &&
+            EventId == other.EventId && StartUtc == other.StartUtc && EndUtc == other.EndUtc && Name == other.Name &&
+            Level == other.Level && MaxLevel == other.MaxLevel && Xp == other.Xp && XpRequired == other.XpRequired;
     }
 
     [Serializable]
@@ -64,6 +97,7 @@ namespace HSCentric.Probe
     {
         public int TrackId { get; set; }
         public int Level { get; set; }
+        public int MaxLevel { get; set; }
         public int Xp { get; set; }
         public int XpRequired { get; set; }
         public int TotalXp { get; set; }

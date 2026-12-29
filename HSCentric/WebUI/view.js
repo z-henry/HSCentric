@@ -20,10 +20,30 @@ function rewardTrack(account) {
   const required = progress?.xpRequired > 0 ? ` / ${progress.xpRequired}` : '';
   return level == null || xp == null ? '未知' : `${level} 级 · ${xp}${required} XP`;
 }
+const stamp = value => value?.slice(0, 16).replace('T', ' ') || '—';
+function eventProgress(a, detail = false) {
+  const e = a.eventTrack;
+  if (!e) return a.running ? '等待读取' : '暂无记录';
+  if (e.state === 'None') return '无活动';
+  const done = e.level >= e.maxLevel;
+  const progress = e.state === 'Selecting' ? '待选路线' :
+    `${e.level} / ${e.maxLevel} 级${done ? ' · 已满' : ''}`;
+  const xp = !done && e.xpRequired > 0 ? `${e.xp} / ${e.xpRequired} XP` : '';
+  const label = `${a.eventLive ? '' : '上次 · '}${e.name}`;
+  if (detail) return escape([label, progress, xp, !a.eventLive && stamp(a.eventObservedAt)].filter(Boolean).join(' · '));
+  return `<span>${escape(progress)}${xp ? ' · ' + escape(xp) : ''}</span><small>${escape(label)}</small>`;
+}
+function nextEvent(a) {
+  const e = a.nextEvent;
+  if (!e) return '';
+  const source = /^\d{5,10}$/.test(e.newsId)
+    ? `<a href="https://hs.blizzard.cn/news/${e.newsId}/index.html" target="_blank" rel="noreferrer">国服公告</a>` : '游戏日历';
+  return `<span class="reward-info">下期活动 <strong>${escape(e.name)} · ${escape(stamp(e.startUtc))}</strong> · ${source}${e.newsId ? '（预计恢复时间）' : ''}</span>`;
+}
 function renderState(a) {
   const kind = a.pauseKind === 'suspended' ? 'suspended' : a.pauseKind === 'manual' ? 'manual' :
     !a.enable ? 'off' : a.running && a.gameStatus?.fresh && a.gameStatus.login === 'LoggedIn' ? 'running' : 'waiting';
-  const title = a.pauseUntil ? ` title="中控将于 ${resumeTime(a)} 恢复调度"` : '';
+  const title = a.pauseUntil ? ` title="中控将于 ${resumeTime(a)} 恢复调度"` : a.sleeping ? ` title="${escape(a.rewardReason)}"` : '';
   return `<span class="state ${kind}"${title}>${escape(a.status)}</span>`;
 }
 export function renderAccounts(accounts, selected, loaded) {
@@ -37,7 +57,7 @@ export function renderAccounts(accounts, selected, loaded) {
   const rows = $('account-rows');
   const ids = visible.map(a => a.id);
   if (JSON.stringify([...rows.children].map(row => row.dataset.account)) !== JSON.stringify(ids))
-    rows.innerHTML = visible.map(a => `<tr tabindex="0" data-account="${escape(a.id)}" aria-controls="account-controls statistics-reveal"><th scope="row"></th><td></td><td></td><td class="data"></td><td class="numeric data"></td><td class="numeric data"></td></tr>`).join('');
+    rows.innerHTML = visible.map(a => `<tr tabindex="0" data-account="${escape(a.id)}" aria-controls="account-controls statistics-reveal"><th scope="row"></th><td></td><td></td><td class="data"></td><td class="numeric data"></td><td class="numeric event-progress"></td><td class="numeric data"></td></tr>`).join('');
   visible.forEach((a, index) => {
     const row = rows.children[index], stats = a.todayStats;
     row.classList.toggle('selected', a.id === selected); row.setAttribute('aria-expanded', String(a.id === selected));
@@ -46,8 +66,10 @@ export function renderAccounts(accounts, selected, loaded) {
     cells[1].innerHTML = renderState(a);
     cells[2].textContent = a.currentTask?.mode || '—'; cells[3].textContent = range(a.currentTask);
     cells[4].textContent = rewardTrack(a);
+    cells[5].innerHTML = eventProgress(a);
+    cells[5].title = a.eventTrack?.name ? a.eventTrack.name + ' · ' + stamp(a.eventObservedAt) : '';
     const rate = n => Number(n || 0).toLocaleString('zh-CN');
-    cells[5].textContent = stats?.rate == null ? '—' : [stats.battleRate, stats.questRate, stats.otherRate].map(rate).join(' + ')
+    cells[6].textContent = stats?.rate == null ? '—' : [stats.battleRate, stats.questRate, stats.otherRate].map(rate).join(' + ')
       + (stats.achievementXp ? ` + ${rate(stats.achievementRate)} 成就` : '')
       + (stats.unknownXp ? ` + ${rate(stats.unknownRate)} 未知` : '');
   });
@@ -80,6 +102,10 @@ export function renderDetail(account, now, safeMode) {
   $('account-detail').innerHTML = `<div class="detail-heading"><div><h2>${escape(account.id)}</h2>${renderState(account)}</div><button data-action="edit">编辑配置</button><button data-action="collapse" class="quiet" aria-label="取消选择并收起账号详情">收起</button></div>
     ${account.pauseUntil ? `<p class="pause-until">${suspended ? '检测到封禁，暂停 24 小时。' : '已手动暂停。'}中控将于 <time datetime="${escape(account.pauseUntil)}">${resumeTime(account)}</time> 恢复调度。</p>` : ''}
     <div class="account-facts"><span>${account.running ? '当前战令' : '战令记录'} <strong>${escape(rewardTrack(account))}</strong></span><span title="HSCentric.Probe">探针状态 <strong>${connection}</strong></span>
+      <span class="reward-info">活动通行证 <strong>${eventProgress(account, true)}</strong></span>
+      ${account.rewardSleep ? `<span class="reward-info">自动休眠已开启 · <strong>${escape(account.rewardReason)}</strong></span>` : ''}
+      ${nextEvent(account)}
+      ${account.calendarError ? `<span class="reward-info">${escape(account.calendarError)}</span>` : ''}
       ${game?.lastFrameAt ? `<span>最近上报 <strong class="data">${time(game.lastFrameAt)}</strong></span>` : ''}
       ${game?.rating != null ? `<span>酒馆评分 <strong class="data">${escape(game.rating)}</strong></span>` : ''}
       ${account.pvpRate != null || account.currentTask?.mode === 'PVP' ? `<span>佣兵 PVP <strong class="data">${escape(account.pvpRate ?? '未知')}</strong></span>` : ''}

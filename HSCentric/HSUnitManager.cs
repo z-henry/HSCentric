@@ -16,6 +16,7 @@ namespace HSCentric
 	public partial class HSUnitManager
 	{
 		private static readonly HSUnitManager instance = new HSUnitManager();
+		internal readonly RewardCalendar Calendar = new RewardCalendar();
 
 		public static HSUnitManager Get()
 		{
@@ -111,7 +112,6 @@ namespace HSCentric
 					}
 
 					if (hsUnit.Session?.PendingStop == true) { hsUnit.KillHS(); continue; }
-					var basicConfigValue = hsUnit.BasicConfigValue;
 					var currentTask = hsUnit.CurrentTask;
 					// 不在启用时间段,启动了就干掉
 					if (!hsUnit.IsActive())
@@ -128,8 +128,18 @@ namespace HSCentric
 					// 在运行就判断是否需要杀掉
 					if (hsUnit.IsProcessAlive())
 					{
-						// 需要切换模式
-						if (hsUnit.NeedAdjustMode())
+						if (hsUnit.RewardSleep && RewardHistory.CanStop(hsUnit.Session,
+							Common.IsBGMode(currentTask.Mode), DateTime.UtcNow))
+						{
+							// A confirmed absence after maintenance supersedes any older unfinished event.
+							hsUnit.Rewards.Event = hsUnit.Session.EventTrack;
+							hsUnit.Rewards.EventAtUtc = hsUnit.Session.FrameAt;
+							hsUnit.Rewards.LastWakeUtc = DateTime.UtcNow;
+							SaveConfig();
+							Out.Info($"[{hsUnit.ID}] 奖励路线已完成，进入战令休眠。");
+							hsUnit.KillHS();
+						}
+						else if (hsUnit.NeedAdjustMode())
 						{
 							Out.Info($"[{hsUnit.ID}] 切换模式");
 							hsUnit.KillHS();
@@ -149,12 +159,15 @@ namespace HSCentric
 					//炉石没运行就判断是否需要启动
 					else
 					{
-						string msg_start_reason = "正常拽起";
+						var now = DateTime.UtcNow;
+						var decision = hsUnit.Rewards.Decide(hsUnit, Calendar.Current, now);
+						if (!decision.Allowed) continue;
+						string msg_start_reason = hsUnit.RewardSleep ? decision.Reason : "正常拽起";
 						if (TASK_MODE.挂机收菜 == currentTask.Mode)
 						{
 							// 挂机收菜模式下，
 							// 1. 到唤醒时间唤醒
-							if (DateTime.Now >= basicConfigValue.mercCacheConfig.awakeTime)
+							if (DateTime.Now >= hsUnit.BasicConfigValue.mercCacheConfig.awakeTime)
 								msg_start_reason = string.Format("收菜唤醒时间到了", timespan_farmendding.TotalSeconds);
 							// 2. 没到唤醒时间，但是距离结束不到X分钟了，唤醒
 							else if ((currentTask.StopTime.TimeOfDay - DateTime.Now.TimeOfDay).TotalSeconds < timespan_farmendding.TotalSeconds)
@@ -166,6 +179,12 @@ namespace HSCentric
 						if (msg_start_reason.Length > 0 && DateTime.UtcNow >= nextLaunchUtc &&
 							HSProcess().Count < 999)
 						{
+							if (decision.Consume)
+							{
+								// A failed launch or controller restart cannot spend the same announcement twice.
+								hsUnit.Rewards.LastWakeUtc = now;
+								SaveConfig();
+							}
 							hsUnit.AdjustMode();
 							hsUnit.InitConfig();
 							hsUnit.StartHS(msg_start_reason, ProbePort, Common.IsBuddyMode(currentTask.Mode));
@@ -377,7 +396,11 @@ namespace HSCentric
 					TotalGaintXP_Other = hs.TotalGaintXP_Other,
 					TotalRunningTime = hs.TotalRunningTime,
 					DailyStats = DailyStatistics.Deserialize(hs.DailyStats),
+					RewardSleep = hs.RewardSleep,
+					Rewards = RewardHistory.Load(hs.RewardHistory),
 				};
+				if (hsunit.RewardSleep && hsunit.Rewards.LastWakeUtc == default(DateTime) &&
+					hsunit.Rewards.EventAtUtc == default(DateTime)) hsunit.Rewards.LastWakeUtc = DateTime.UtcNow;
 				hsunit.Tasks = new TaskManager(hsunit, tasks_common, taskSpec, hs.SwitchTask);//要传入对象，放到初始值设定里不会获取对象的this- -!!!
 				m_listHS.Add(hsunit);
 				if (!hsunit.Enable && (hs.Pause == PauseKind.Manual || hs.Pause == PauseKind.Suspended) &&
@@ -457,6 +480,8 @@ namespace HSCentric
 					HSModPort = hs.HSModPort,
 					StatsMonth = hs.StatsMonth,
 					SwitchTask = hs.Tasks.SwitchTask,
+					RewardSleep = hs.RewardSleep,
+					RewardHistory = hs.Rewards.Save(),
 					TotalRunningTime = hs.TotalRunningTime,
 					TotalGaintXP = hs.TotalGaintXP,
 					TotalGaintXP_Achieve = hs.TotalGaintXP_Achieve,

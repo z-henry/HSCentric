@@ -24,7 +24,7 @@
     <UpdateRequired>false</UpdateRequired>
     <MapFileExtensions>true</MapFileExtensions>
     <ApplicationRevision>0</ApplicationRevision>
-    <ApplicationVersion>6.2.4.0</ApplicationVersion>
+    <ApplicationVersion>6.3.1.0</ApplicationVersion>
     <UseApplicationTrust>false</UseApplicationTrust>
     <BootstrapperEnabled>true</BootstrapperEnabled>
     <NuGetPackageImportStamp>
@@ -97,6 +97,8 @@
     <Compile Include="BattleNetAgentClient.cs" />
     <Compile Include="..\HSCentric.Probe\Protocol.cs"><Link>HSCentric.Probe\Protocol.cs</Link></Compile>
     <Compile Include="ProbeServer.cs" />
+    <Compile Include="RewardSchedule.cs" />
+    <Compile Include="RewardCalendar.cs" />
     <Compile Include="XpCheckpoint.cs" />
     <Compile Include="HSUnitManager.cs" />
     <Compile Include="RewardXP.cs" />

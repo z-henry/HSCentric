@@ -21,6 +21,9 @@ namespace HSCentric.Probe
         private TcpClient current;
         private long sequence;
         private int refresh;
+        private volatile bool rewardSleep;
+        private bool statusReplies;
+        internal bool RewardSleep => rewardSleep;
 
         internal bool TakeRefreshRequest() => Interlocked.Exchange(ref refresh, 0) != 0;
 
@@ -57,13 +60,16 @@ namespace HSCentric.Probe
             }
         }
 
-        private static void Exchange(NetworkStream stream, Message message)
+        private void Exchange(NetworkStream stream, Message message)
         {
+            if (message.Type == "Status" && statusReplies) message.RewardSleep = rewardSleep;
             Wire.Write(stream, message);
-            if (message.Type == "Status") return;
+            if (message.Type == "Status" && !statusReplies) return;
             Message ack = Wire.Read(stream);
             if (ack.Type != "Ack" || ack.SessionId != message.SessionId || ack.Seq != message.Seq)
                 throw new InvalidDataException("Invalid acknowledgement.");
+            if (message.Type == "Register") statusReplies = ack.RewardSleep.HasValue;
+            rewardSleep = ack.RewardSleep == true;
         }
 
         private void Run()

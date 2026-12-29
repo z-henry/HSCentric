@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#f5f4ef">
   <title>HSCentric · 运行编排台</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -14,7 +15,11 @@
   <header class="masthead">
     <a class="brand" href="/" aria-label="HSCentric 中控首页"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 5v22M26 5v22M6 16h20M12 10h8v12h-8z"/></svg><span>HSCentric <small id="app-version">中控</small></span></a>
     <div class="header-status"><span class="connection" id="connection" role="status">正在连接后端</span><time id="clock">--:--:--</time></div>
-    <button class="quiet" id="settings-open">运行设置</button>
+    <nav class="header-nav" aria-label="中控导航">
+      <a href="/calendar.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 15h3m4 0h3"/></svg>活动日历</a>
+      <button class="quiet" id="settings-open">运行设置</button>
+    </nav>
+    <div class="theme-switch" role="group" aria-label="外观"></div>
   </header>
   <main>
     <div class="page-title"><div><h1>运行编排台</h1><p>账号、时段与运行记录，在这里对齐。</p></div><p class="check-status" id="check-status">等待后端状态</p></div>
@@ -24,7 +29,7 @@
       <section class="accounts-section" id="accounts" aria-labelledby="accounts-title">
         <div class="section-heading"><h2 id="accounts-title">账号 <span id="account-count" class="count">—</span></h2><button class="primary" id="add-account">添加账号</button></div>
         <div class="list-toolbar"><label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="查找账号或模式" aria-label="查找账号或模式"></label><select id="filter" aria-label="筛选账号状态"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="manual">暂停</option><option value="suspended">封禁</option><option value="disabled">已停用</option><option value="running">运行中</option></select></div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="账号状态表，点击整行展开账号详情"><table><thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">模式</th><th scope="col">时间段</th><th scope="col" class="numeric">战令</th><th scope="col" class="numeric">经验效率 <button type="button" class="rate-help" aria-label="经验效率说明，今日每小时经验按来源分列" title="今日每小时 XP 按对局 + 任务 + 其他显示。成就、来源未知有增量时单列。无运行时长时显示 —。"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5.5M10 13.5v.5"/></svg></button></th></tr></thead><tbody id="account-rows"></tbody></table></div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="账号状态表，点击整行展开账号详情"><table><thead><tr><th scope="col">账号</th><th scope="col">状态</th><th scope="col">模式</th><th scope="col">时间段</th><th scope="col" class="numeric">战令</th><th scope="col" class="numeric">活动通行证</th><th scope="col" class="numeric">经验效率 <button type="button" class="rate-help" aria-label="经验效率说明，今日每小时经验按来源分列" title="今日每小时 XP 按对局 + 任务 + 其他显示。成就、来源未知有增量时单列。无运行时长时显示 —。"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5.5M10 13.5v.5"/></svg></button></th></tr></thead><tbody id="account-rows"></tbody></table></div>
         <div id="list-empty" class="empty" role="status"><div class="empty-rule" aria-hidden="true"></div><h3>正在读取账号</h3><p>连接后端，加载运行配置。</p></div>
         <div class="list-foot"><span id="list-summary">等待数据</span><span id="selection-hint">点击任意一行，展开账号控制与经验统计</span></div>
       </section>
@@ -76,6 +81,8 @@
           <label class="wide">HearthBuddy 路径<input name="hbPath" placeholder="传统模式需要填写" spellcheck="false"></label>
           <label>HSMod 端口<input name="hsModPort" type="number" min="1" max="65535" required value="58744"></label>
           <label class="check-label"><input name="enable" type="checkbox">启用此账号的自动调度</label>
+          <div class="wide"><label class="check-label"><input name="rewardSleep" type="checkbox" aria-describedby="reward-sleep-help">战令满级自动休眠</label>
+            <p class="field-help" id="reward-sleep-help">主战令满级且没有未完成的活动通行证时休眠。确认新活动或主战令更新后按时段恢复，休眠期间只查公告。</p></div>
         </div></fieldset>
         <fieldset><legend>每日编排</legend><p class="field-help">停止时间早于开始时间表示跨日；相邻时段可首尾衔接。</p><div id="draft-tasks"></div><button type="button" id="task-add">添加时段</button></fieldset>
         <fieldset><legend>达标后切换</legend><label class="check-label"><input type="checkbox" name="switchTask">达到现有满级、PVP 或传说条件后，切换到替代模式</label><div class="special-row"><span id="special-summary">未设置替代模式</span><button type="button" id="special-edit">设置替代模式</button><button type="button" id="special-clear" class="quiet">清除</button></div></fieldset>

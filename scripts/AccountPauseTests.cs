@@ -266,6 +266,19 @@ internal static class AccountPauseTests
                 transport.Publish("Status", Status(2, 280, 80));
                 Wire.Write(stream, Message.Create("Status", s.Id, 2, Status(2, 175)));
                 Check(Wait(() => owner.TotalGaintXP == 75 && other.TotalGaintXP_Quest == 80), "two real connections on one port remain isolated");
+                Check(!transport.RewardSleep, "legacy accounts do not hold matches");
+                manager.Access(list => other.RewardSleep = true);
+                var eventUpdate = Status(3, 280, 80);
+                eventUpdate.Progress.MaxLevel = 400;
+                eventUpdate.EventTrack = new EventTrack { State = "Active", Name = "事件", EventId = 80, TrackId = 192,
+                    StartUtc = DateTime.UtcNow.AddDays(-1), EndUtc = DateTime.UtcNow.AddDays(2),
+                    Level = 4, MaxLevel = 5, Xp = 1000, XpRequired = 1600 };
+                transport.Publish("Status", eventUpdate);
+                Check(Wait(() => transport.RewardSleep && other.Rewards.Event?.Level == 4 && !owner.RewardSleep &&
+                    owner.Rewards.Event == null && other.TotalGaintXP_Quest == 80), "opt-in ACK and event progress isolated from global stats");
+                manager.Access(list => other.RewardSleep = false);
+                transport.Publish("Status", Status(4, 280, 80));
+                Check(Wait(() => !transport.RewardSleep && other.Rewards.Event?.Level == 4), "disable updates live probe, missing samples preserve progress");
                 Check(owner.HistoricalStats.UnknownXp == 75 && owner.HistoricalStats.BattleXp == 0, "unattributed gain is unknown");
                 var gain = Message.Create("XpGain", s.Id, 3, Status(3, 175, 75));
                 gain.Data.Gain = new Gain { Source = "Quest", Amount = 75, EndTotal = 175 };
@@ -352,6 +365,8 @@ internal static class AccountPauseTests
     static void Restart(HSUnitManager manager)
     {
         var units = manager.GetHSUnits();
+        Check(!units[1].RewardSleep && units[1].Rewards.Event?.TrackId == 192 && units[1].Rewards.Event.Xp == 1000 &&
+            units[1].Rewards.Event.StartUtc.Kind == DateTimeKind.Utc, "event levels and dates survive XML restart");
         Check(Kind(units[0]) == PauseKind.Suspended && Until(units[0]).Value.ToString("O") == File.ReadAllText("deadline.txt") &&
             Kind(units[1]) == PauseKind.Manual && Until(units[1]) > DateTime.UtcNow.AddHours(7) &&
             !units[2].Enable && Kind(units[2]) == PauseKind.None, "restart preserves both deadlines and leaves ordinary disabled accounts alone");

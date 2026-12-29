@@ -68,6 +68,8 @@ namespace HSCentric
 		}
 
 		[field: NonSerialized] internal GameSession Session { get; set; }
+		internal bool RewardSleep { get; set; }
+		internal RewardHistory Rewards { get; set; } = new RewardHistory();
 		// Keep today's confirmed achievements across a task-driven game restart.
 		// Never use the previous controller's persisted display strings to switch a task.
 		internal DateTime VerifiedOn { get; set; }

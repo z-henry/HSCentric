@@ -27,6 +27,10 @@ namespace HSCentric
         internal int? Rating;
         internal Rankings Ranks;
         internal Progress Progress;
+        internal EventTrack EventTrack;
+        internal bool LobbyHeld;
+        internal DateTime? LobbySince;
+        internal volatile bool RewardSleep;
         internal int Matches;
         internal bool PendingStop;
         internal bool PendingUpdate;
@@ -81,6 +85,8 @@ namespace HSCentric
                 FrameAt = data.CapturedUtc == default(DateTime) || data.CapturedUtc > now ? now : data.CapturedUtc;
                 HasSample = true;
             }
+            if (data.Login != "LoggedIn" || data.State != "Lobby") LobbySince = null;
+            else if (LobbySince == null || Scene != data.Scene) LobbySince = FrameAt;
             Login = data.Login;
             Error = data.ErrorCode;
             Scene = data.Scene;
@@ -89,6 +95,8 @@ namespace HSCentric
             Rating = data.Rating;
             Ranks = data.Ranks;
             Progress = data.Login == "LoggedIn" && XpCheckpoint.Valid(data.Progress) ? data.Progress : null;
+            EventTrack = data.Login == "LoggedIn" && data.EventTrack?.ValidAt(now) == true ? data.EventTrack : null;
+            LobbyHeld = data.LobbyHeld && State == "Lobby";
             if (message.Type == "MatchEnd") Matches++;
         }
     }
@@ -173,15 +181,15 @@ namespace HSCentric
                     Message hello = Wire.Read(stream);
                     session = manager.Register(hello, number);
                     if (session == null) return;
-                    Wire.Write(stream, Message.Create("Ack", session.Id));
+                    WriteAck(stream, session, 0);
                     // A silent main thread must remain distinguishable from a closed connection.
                     client.ReceiveTimeout = 210000;
                     while (!stopping)
                     {
                         var message = Wire.Read(stream);
                         if (!manager.AcceptSample(session, number, message)) return;
-                        if (message.Type != "Status")
-                            Wire.Write(stream, Message.Create("Ack", session.Id, message.Seq));
+                        if (message.Type != "Status" || message.RewardSleep.HasValue)
+                            WriteAck(stream, session, message.Seq);
                         if (session.PendingStop || session.PendingUpdate) break;
                     }
                 }
@@ -195,6 +203,13 @@ namespace HSCentric
                 lock (sync) clients.Remove(client);
                 if (session != null) manager.Disconnect(session, number, stopping);
             }
+        }
+
+        private static void WriteAck(Stream stream, GameSession session, long seq)
+        {
+            var ack = Message.Create("Ack", session.Id, seq);
+            ack.RewardSleep = session.RewardSleep;
+            Wire.Write(stream, ack);
         }
 
         public void Dispose()
@@ -220,8 +235,10 @@ namespace HSCentric
                 if (s == null || !s.Authenticate(hello) || s.Connection >= number || s.PendingStop || s.PendingUpdate) return null;
                 if (s.Connection != 0) unit.LastXPUpdateTime = DateTime.MaxValue;
                 s.Connection = number;
+                s.RewardSleep = unit.RewardSleep && unit.Enable;
                 s.Online = true;
                 s.HasSample = false;
+                s.LobbySince = null;
                 return s;
             }
         }
@@ -237,11 +254,13 @@ namespace HSCentric
             {
                 var unit = m_listHS.FirstOrDefault(u => ReferenceEquals(u.Session, s));
                 if (unit == null || !s.Online || s.Connection != number) return false;
+                s.RewardSleep = unit.RewardSleep && unit.Enable;
                 if (m.Seq <= s.Sequence) return true; // ACK lost, already accepted.
                 if (s.PendingStop || s.PendingUpdate) return false;
                 if (data.Login == "Failed" && (string.IsNullOrWhiteSpace(data.ErrorCode) || data.ErrorCode == "ERROR_OK"))
                     data.Login = "Unknown";
                 string previous = s.Login;
+                bool newFrame = data.FrameCount > s.Frame;
                 s.Observe(m, DateTime.UtcNow);
                 bool save = false;
                 if (m.Type == "Login" && data.Login == "Failed")
@@ -277,6 +296,7 @@ namespace HSCentric
                             point.GainSeq == data.Progress.LastGainSeq && unit.Tasks.GetTasks().Count != 0 && s.Fresh(DateTime.UtcNow))
                         {
                             unit.VerifiedOn = now.Date;
+                            if (newFrame) save |= unit.Rewards.Observe(data, s.FrameAt);
                             unit.VerifiedRanks = data.Ranks;
                             if (data.Ranks?.Mercenary != null) unit.MercPvpRate = data.Ranks.Mercenary.Value;
                             var rank = HSUnit.RankFor(data.Ranks, unit.Tasks.GetScheduledTask().Mode);

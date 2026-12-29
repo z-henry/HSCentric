@@ -18,9 +18,9 @@ export function setupEditor(meta, saved) {
 }
 export async function openEditor(id = null, taskIndex = null) {
   originalId = id;
-  draft = id ? await request(accountPath(id)) : { id: '', token: '', enable: false, hsPath: '', hbPath: '', hsModPort: 58744, switchTask: false, tasks: [], specialTask: null };
+  draft = id ? await request(accountPath(id)) : { id: '', token: '', enable: false, hsPath: '', hbPath: '', hsModPort: 58744, switchTask: false, rewardSleep: false, tasks: [], specialTask: null };
   dirty = false; saving = false; form.reset();
-  for (const name of ['id', 'token', 'enable', 'hsPath', 'hbPath', 'hsModPort', 'switchTask']) {
+  for (const name of ['id', 'token', 'enable', 'hsPath', 'hbPath', 'hsModPort', 'switchTask', 'rewardSleep']) {
     const field = form.elements.namedItem(name);
     if (field.type === 'checkbox') field.checked = draft[name]; else field.value = draft[name] ?? '';
   }
@@ -82,7 +82,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   if (!$('task-editor').hidden) { showError('editor-error', '请先将正在编辑的时段保存到草稿，或取消时段编辑。'); $('editor-error').focus(); return; }
   if (saving) return;
-  for (const key of ['id', 'token', 'enable', 'hsPath', 'hbPath', 'hsModPort', 'switchTask']) {
+  for (const key of ['id', 'token', 'enable', 'hsPath', 'hbPath', 'hsModPort', 'switchTask', 'rewardSleep']) {
     const field = form.elements.namedItem(key);
     draft[key] = field.type === 'checkbox' ? field.checked : field.type === 'number' ? Number(field.value) : field.value.trim();
   }

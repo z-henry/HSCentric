@@ -59,7 +59,10 @@ namespace HSCentric
                 Checking = true;
                 try
                 {
-                    HSUnitManager.Get().Check();
+                    var manager = HSUnitManager.Get();
+                    if (manager.Access(accounts => accounts.Any(a => a.RewardSleep)))
+                        manager.Calendar.RefreshIfDue(DateTime.UtcNow);
+                    manager.Check();
                     if (DateTime.Now >= nextSave)
                     {
                         HSUnitManager.Get().SavePeriodicState();
@@ -98,6 +101,7 @@ namespace HSCentric
         {
             stop.Set();
             if (worker != null) worker.Join();
+            if (worker != null) HSUnitManager.Get().Calendar.Dispose();
             probeServer?.Dispose();
             UpdateManger.Get().Stop();
             MyRestFul.Rlease();

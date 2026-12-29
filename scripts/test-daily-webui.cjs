@@ -1,5 +1,5 @@
 // Real API and browser checks against the disposable fixture from test-daily-statistics.ps1.
-// No screenshots, live game processes, or production configuration are used.
+// No live game processes or production configuration are used.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -55,7 +55,8 @@ async function stop() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && /Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await page.goto(base); await page.locator('#account-rows tr').first().waitFor();
-  check('six account columns with reward track and no selected row', await page.locator('#accounts thead th').count() === 6 && !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
+  check('seven account columns with event progress and no selected row', await page.locator('#accounts thead th').count() === 7 &&
+    await page.locator('#accounts thead th').nth(5).textContent() === '活动通行证' && !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
   check('efficiency help and no motion checkbox', (await page.locator('.rate-help').getAttribute('title')).includes('对局 + 任务 + 其他') && await page.locator('.preview-motion').count() === 0);
   check('unknown and achievement rates are labeled separately', (await page.locator('#account-rows tr').first().locator('td').last().textContent()).includes('25 成就 + 35 未知'));
   const fullWidth = await page.locator('.accounts-section').evaluate(e => e.getBoundingClientRect().width);
@@ -123,8 +124,12 @@ async function stop() {
   await page.locator('#search').fill('daily-test-0'); check('filter clears selection', !await page.locator('body').evaluate(e => e.classList.contains('has-selection')));
   await page.locator('#search').fill(''); await page.locator('[data-account="daily-test-0"] td').first().click();
   await page.locator('[data-action="edit"]').click(); await page.locator('#account-dialog[open]').waitFor();
+  const rewardToggle = page.locator('[name=rewardSleep]');
+  check('reward sleep is opt-in', !await rewardToggle.isChecked());
+  await rewardToggle.focus(); await page.keyboard.press('Space');
   await page.locator('[name="hsPath"]').fill('D:\\synthetic\\browser-edited.exe'); await page.locator('#editor-save').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   check('existing editor still saves through new layout', (await api('/accounts/daily-test-0')).hsPath.includes('browser-edited'));
+  check('toggle limited to selected account', (await api('/accounts/daily-test-0')).rewardSleep && !(await api('/accounts/daily-test-1')).rewardSleep);
   // Simulate a running game only in the browser. The isolated backend remains in safe mode.
   let connected = true;
   await page.route('**/api/state', async route => {
@@ -133,24 +138,33 @@ async function stop() {
     account.running = true;
     account.enable = true;
     account.status = connected ? '对局中' : '未知';
+    account.eventLive = connected;
+    account.eventObservedAt = data.now;
+    account.eventTrack = { state: 'Active', name: '冬幕好物', level: 4, maxLevel: 5, xp: 540, xpRequired: 1600 };
     account.gameStatus = connected ? { connected: true, fresh: true, login: 'LoggedIn', rating: 7402, matches: 2,
       lastFrameAt: data.now, progress: { level: 63, xp: 25, xpRequired: 2500 } } : { connected: false, fresh: false };
     await route.fulfill({ json: data });
   });
   await page.waitForFunction(() => document.querySelector('.account-facts').textContent.includes('7402'));
+  const eventCell = page.locator('.event-progress').first();
+  check('event XP and level in home table', (await eventCell.textContent()).includes('4 / 5 级') && (await eventCell.textContent()).includes('540 / 1600 XP'));
   check('live status shows fresh level, rating and connection', (await page.locator('.account-facts').textContent()).includes('63 级 · 25 / 2500 XP') &&
     (await page.locator('.account-facts').textContent()).includes('已连接') && await page.locator('#account-rows tr').first().locator('.state').textContent() === '对局中');
   connected = false;
   await page.waitForFunction(() => document.querySelector('.account-facts').textContent.includes('未连接'));
+  check('cached progress identified on disconnect', (await eventCell.textContent()).includes('上次 · 冬幕好物'));
   check('disconnect clears stale game data and battle state', !(await page.locator('.account-facts').textContent()).includes('7402') &&
     (await page.locator('.account-facts').textContent()).includes('未知') && await page.locator('#account-rows tr').first().locator('.state').textContent() === '未知');
   await page.unroute('**/api/state');
-  for (const width of [1100, 768, 390, 320]) { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(650); check('no page overflow at ' + width, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); }
+  for (const width of [1100, 1024, 768, 390, 320]) { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(650); check('no page overflow at ' + width, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); }
+  await require('./calendar-webui-checks.cjs')({ page, api, base, check });
   check('no script or CSP errors', errors.length === 0);
   await api('/accounts/daily-test-0/actions', 'POST', { action: 'reset-xp' });
   stats = await api('/accounts/daily-test-0/statistics');
   check('explicit reset clears daily and legacy history together', stats.historicalStats.xp === 0 && stats.todayStats.runtimeSeconds === 0 && !stats.hasLegacy && stats.days.every(d => !d.recorded));
   await stop(); await start();
   check('reset persists after restart', (await api('/accounts/daily-test-0/statistics')).historicalStats.xp === 0);
+  assert.deepEqual((await api('/state')).accounts.filter(a => a.rewardSleep).map(a => a.id), ['daily-test-0']);
+  checks.push('after restart only the account explicitly opted in has reward sleep enabled');
   console.log(JSON.stringify({ passed: checks.length, checks }, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { if (browser) await browser.close(); if (owned) { try { await stop(); } catch (e) { console.error(e.message); } } });

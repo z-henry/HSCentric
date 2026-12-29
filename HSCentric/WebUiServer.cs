@@ -115,6 +115,27 @@ namespace HSCentric
             if (path == "/api/state" && method == "GET")
                 return new { sessionId = runtime.SessionId, now = DateTime.Now, nextCheck = runtime.NextCheck, checking = runtime.Checking, safeMode = runtime.SafeMode,
                     accounts = units.Select(Summary).ToArray() };
+            bool refreshCalendar = path == "/api/calendar/refresh" && method == "POST";
+            if ((path == "/api/calendar" && method == "GET") || refreshCalendar)
+            {
+                var calendar = HSUnitManager.Get().Calendar;
+                var now = DateTime.UtcNow;
+                if (refreshCalendar)
+                {
+                    if (runtime.SafeMode) throw new ApiException(409, "安全模式下不抓取公告。");
+                    calendar.RefreshIfDue(now, force: true);
+                }
+                var data = calendar.ReadStatus(out bool refreshing, out DateTime next);
+                bool automatic = !runtime.SafeMode && units.Any(a => a.RewardSleep);
+                return new {
+                    now, refreshing, automatic, safeMode = runtime.SafeMode, data.Error, data.Cached, data.WikiAvailable,
+                    updatedAt = data.UpdatedUtc == default(DateTime) ? (DateTime?)null : data.UpdatedUtc,
+                    nextAt = automatic && next != default(DateTime) ? (DateTime?)next : null,
+                    events = data.History.Concat(data.Tracks).OrderBy(t => t.StartUtc)
+                        .Select(t => new { t.Name, t.NewsId, start = t.StartUtc, end = t.EndUtc,
+                            source = data.Sources != null && data.Sources.TryGetValue(t.NewsId ?? "", out string title) ? title : null }).ToArray()
+                };
+            }
             if (path == "/api/meta" && method == "GET")
                 return new { sessionId = runtime.SessionId, version = typeof(WebUiServer).Assembly.GetName().Version.ToString(), csrfToken = csrf, modes = Enum.GetNames(typeof(TASK_MODE)), strategies = Enum.GetNames(typeof(BEHAVIOR_MODE)), battleNetPath = runtime.BattleNetPath };
             if (path == "/api/startup" && method == "GET")
@@ -253,21 +274,34 @@ namespace HSCentric
             var session = unit.Session;
             var utc = DateTime.UtcNow;
             bool fresh = running && session?.Fresh(utc) == true;
+            var calendar = HSUnitManager.Get().Calendar.Current;
+            var decision = unit.Rewards.Decide(unit, calendar, utc);
+            var liveEvent = fresh && session.EventTrack?.ValidAt(utc) == true ? session.EventTrack : null;
+            var eventTrack = liveEvent ?? unit.Rewards.Current(utc);
+            bool sleeping = unit.Enable && configured && !running && !decision.Allowed;
             var ranks = fresh ? session.Ranks : null;
             var rank = configured ? HSUnit.RankFor(ranks, unit.Tasks.GetScheduledTask().Mode) : null;
             var gameStatus = new {
                 connected = running && session?.Online == true, fresh,
                 lastFrameAt = running && session?.Frame > 0 ? (DateTime?)session.FrameAt : null,
                 login = fresh ? session.Login : null, state = fresh ? session.State : null,
-                progress = fresh ? session.Progress : null,
+                progress = fresh ? session.Progress : null, eventTrack = liveEvent,
                 scene = fresh ? session.Scene : null, mode = fresh ? session.Mode : null,
                 rating = fresh ? session.Rating : null, matches = fresh ? (int?)session.Matches : null, ranks,
                 errorCode = fresh ? session.Error : null
             };
             string status = unit.Pause == PauseKind.Suspended ? "封禁" : unit.Pause == PauseKind.Manual ? "暂停" :
-                !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? (session?.Label(utc) ?? "未知") : unit.IsActive() ? "等待启动" : "等待时段";
+                !configured ? "未配置时段" : !unit.Enable ? "已停用" : running ? (session?.Label(utc) ?? "未知") :
+                sleeping ? "战令休眠" : unit.IsActive() ? "等待启动" : "等待时段";
             string pauseKind = unit.Pause == PauseKind.Suspended ? "suspended" : unit.Pause == PauseKind.Manual ? "manual" : null;
             return new { id = unit.ID, enable = unit.Enable, status, running, pauseKind, pauseUntil = unit.PauseUntilUtc,
+                rewardSleep = unit.RewardSleep, sleeping, eventTrack, eventLive = liveEvent != null,
+                eventObservedAt = liveEvent != null ? (DateTime?)session.FrameAt :
+                    eventTrack != null ? unit.Rewards.EventAtUtc : (DateTime?)null,
+                rewardReason = unit.RewardSleep ? decision.Reason : null,
+                nextEvent = unit.Rewards.Upcoming(calendar, utc),
+                calendarError = unit.RewardSleep ? calendar.Error : null,
+                calendarUpdatedAt = calendar.UpdatedUtc == default(DateTime) ? (DateTime?)null : calendar.UpdatedUtc,
                 gameStatus, level = unit.XP.Level, xp = unit.XP.ProgressXP, totalXp = unit.DailyStats.Checkpoint?.TotalXp ?? unit.XP.TotalXP,
                 xpRate = unit.XPRate, todayStats = unit.DailyStats.Get(DateTime.Today).Summary(), pvpRate = ranks?.Mercenary, classicRate = rank?.Name, currentTask = TaskInput.From(task),
                 tasks = unit.Tasks.GetTasks().Select(TaskInput.From).ToArray(), switchTask = unit.Tasks.SwitchTask,
@@ -321,6 +355,8 @@ namespace HSCentric
             // Explicit allowlist prevents exposing config, source, tokens, or traversal paths.
             string name = path == "/" ? "index.html" : path.TrimStart('/');
             var types = new Dictionary<string, string> { { "index.html", "text/html" }, { "styles.css", "text/css" }, { "app.js", "text/javascript" },
+                { "theme.js", "text/javascript" }, { "calendar.html", "text/html" },
+                { "calendar.js", "text/javascript" }, { "calendar.css", "text/css" },
                 { "fonts/noto-sans-sc-display.woff2", "font/woff2" }, { "icon.svg", "image/svg+xml" }, { "editor.js", "text/javascript" }, { "view.js", "text/javascript" }, { "api.js", "text/javascript" }, { "statistics.js", "text/javascript" } };
             string type;
             if (!types.TryGetValue(name, out type)) throw new ApiException(404, "文件不存在。");
