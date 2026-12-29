@@ -6,11 +6,13 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Net;
 using System.Net.Sockets;
-using HSCentric.Probe;
 using System.Threading;
 using System.Xml;
+using Blizzard.GameService.SDK.Client.Integration;
 using HSCentric;
 using HSCentric.Const;
+
+namespace HSCentric.Probe.Tests;
 
 // Invoke only through test-account-pause.ps1 with an isolated, empty configuration.
 internal static class AccountPauseTests
@@ -182,6 +184,29 @@ internal static class AccountPauseTests
         finally { listener.Stop(); }
     }
 
+    static void TestLogonErrors()
+    {
+        var signature = new[] { typeof(BnetFeature), typeof(BnetFeatureEvent), typeof(BattleNetErrors), typeof(int) };
+        Check(typeof(BattleNetCSharp).GetMethod(nameof(BattleNetCSharp.EnqueueErrorInfo), signature) != null,
+            "SDK exposes the observed four-argument error queue method");
+        const BattleNetErrors suspended = (BattleNetErrors)53;
+        Check(LoginObservation.IsLogonSuspension(BnetFeature.Auth, BnetFeatureEvent.Auth_Logon, suspended),
+            "Auth / Auth_Logon / 53 identifies a suspended game account");
+        Check(!LoginObservation.IsLogonSuspension(BnetFeature.Friends, BnetFeatureEvent.Auth_Logon, suspended) &&
+            !LoginObservation.IsLogonSuspension(BnetFeature.Auth, BnetFeatureEvent.Auth_OnFinish, suspended) &&
+            !LoginObservation.IsLogonSuspension(BnetFeature.Auth, BnetFeatureEvent.Auth_Logon, BattleNetErrors.ERROR_TIMED_OUT) &&
+            !LoginObservation.IsLogonSuspension(BnetFeature.Auth, BnetFeatureEvent.Auth_Logon, BattleNetErrors.ERROR_OK),
+            "the early observer ignores unrelated features, events, timeouts and success");
+        var login = new LoginObservation();
+        Check(login.Failure(BattleNetErrors.ERROR_OK, 1) == null && !login.Failed, "success leaves login observation active");
+        int emitted = 0;
+        System.Threading.Tasks.Parallel.For(0, 64, i => {
+            if (login.Failure(suspended, i) != null) Interlocked.Increment(ref emitted);
+        });
+        Check(login.Failed && emitted == 1 && login.Failure(BattleNetErrors.ERROR_DENIED, 65) == null,
+            "concurrent SDK and Network callbacks produce one terminal failure");
+    }
+
     static void Detect(HSUnitManager manager)
     {
         Check(manager.GetHSUnits().Count == 0, "empty isolated config");
@@ -194,6 +219,7 @@ internal static class AccountPauseTests
         login.Started();
         Check(login.Read(false, false) == "LoggingIn" && login.Read(true, false) == "LoggedIn",
             "new login clears old proof and accepts authenticated network before full UI");
+        TestLogonErrors();
         TestListenerOwnership();
         TestProbeCodec();
         TestRetry();
@@ -286,7 +312,17 @@ internal static class AccountPauseTests
                 Check(owner.Enable && Kind(owner) == PauseKind.None, "generic failure " + i + " only closes the attempt");
             }
             var before = DateTime.UtcNow;
-            Failure(Wire.Suspended);
+            var launch = Attach(owner, port);
+            using (var transport = new ProbeClient(port, owner.ID, launch.Pid, launch.SessionId, launch.Credential))
+            {
+                transport.Publish("Status", new Sample { FrameCount = 10, Login = "LoggingIn" });
+                Check(Wait(() => owner.Session?.Label(DateTime.UtcNow) == "登录中"), "pending login has a live heartbeat");
+                var failure = new LoginObservation().Failure((BattleNetErrors)53, 11);
+                Check(failure.Login == "Failed" && failure.ErrorCode == Wire.Suspended && failure.FrameCount == 11,
+                    "the probe encodes the SDK suspension as an explicit Login failure");
+                transport.Publish("Login", failure);
+                Check(Wait(() => owner.Session == null), "suspension ends the live session without a Network callback");
+            }
             var due = Until(owner);
             Check(!owner.Enable && Kind(owner) == PauseKind.Suspended && due >= before.AddHours(24) &&
                 due <= DateTime.UtcNow.AddHours(24), "first exact suspension pauses for 24 hours");

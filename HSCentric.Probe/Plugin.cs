@@ -5,16 +5,16 @@ using Blizzard.GameService.SDK.Client.Integration;
 using HarmonyLib;
 using PegasusUtil;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.3.0")]
 
 namespace HSCentric.Probe
 {
-    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.2")]
+    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.0.3")]
     [BepInProcess("Hearthstone.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
-        private static Plugin instance;
+        private static volatile Plugin instance;
         private ProbeClient client;
         private Harmony harmony;
         private Network network;
@@ -27,7 +27,6 @@ namespace HSCentric.Probe
         private Rankings ranks;
         private string previous, previousLogin, previousState;
         private int previousTrack, previousTotal;
-        private volatile bool terminal;
         private bool warned;
 
         private static string Take(string name)
@@ -47,7 +46,15 @@ namespace HSCentric.Probe
                 client = new ProbeClient(port, account, process.Id, session, key);
             instance = this;
             harmony = new Harmony(Info.Metadata.GUID);
-            // Both observers leave the game's return values and control flow untouched.
+            // Observe the original logon result before it can become a generic login
+            // failure without ever reaching Network's error listeners.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(BattleNetCSharp), nameof(BattleNetCSharp.EnqueueErrorInfo),
+                        new[] { typeof(BnetFeature), typeof(BnetFeatureEvent), typeof(BattleNetErrors), typeof(int) }),
+                    prefix: new HarmonyMethod(typeof(Plugin), nameof(ObserveQueuedError)) { priority = Priority.First });
+            }
+            catch (Exception ex) { Logger.LogWarning("[Probe] Logon error observer unavailable: " + ex.GetType().Name); }
             try
             {
                 harmony.Patch(AccessTools.Method(typeof(Network), nameof(Network.GetRewardTrackXpNotification)),
@@ -74,6 +81,12 @@ namespace HSCentric.Probe
             try { instance?.ReportAuthError(__0); } catch (Exception) { }
         }
 
+        private static void ObserveQueuedError(BnetFeature __0, BnetFeatureEvent __1, BattleNetErrors __2)
+        {
+            if (!LoginObservation.IsLogonSuspension(__0, __1, __2)) return;
+            try { instance?.ReportFailure(__2); } catch (Exception) { }
+        }
+
         private bool OnError(BnetErrorInfo info, object userData)
         {
             ObserveError(info);
@@ -90,9 +103,8 @@ namespace HSCentric.Probe
 
         private void ReportFailure(BattleNetErrors error)
         {
-            if (error == BattleNetErrors.ERROR_OK || terminal) return;
-            terminal = true;
-            client?.Publish("Login", new Sample { Login = "Failed", ErrorCode = error.ToString(), FrameCount = frame });
+            var failure = loginState.Failure(error, frame);
+            if (failure != null) client?.Publish("Login", failure);
         }
 
         private void OnDisconnected(BattleNetErrors error)
@@ -100,7 +112,7 @@ namespace HSCentric.Probe
             loginState.Disconnected();
             if (error == BattleNetErrors.ERROR_GAME_ACCOUNT_SUSPENDED || error == BattleNetErrors.ERROR_BAD_VERSION)
                 ReportFailure(error);
-            else if (!terminal)
+            else if (!loginState.Failed)
                 client?.Publish("Error", new Sample { Login = "Disconnected", ErrorCode = error.ToString(), FrameCount = frame });
         }
 
@@ -161,7 +173,7 @@ namespace HSCentric.Probe
 
         private void Update()
         {
-            if (client == null || terminal) return;
+            if (client == null || loginState.Failed) return;
             frame++;
             long now = clock.ElapsedMilliseconds;
             if (now < nextSample) return;
@@ -191,7 +203,7 @@ namespace HSCentric.Probe
             bool loginChanged = previousLogin != sample.Login;
             bool matchEnded = previousState == "InGame" && sample.State == "Results";
             bool xpChanged = sample.Progress != null && (previousTrack != sample.Progress.TrackId || previousTotal != sample.Progress.TotalXp);
-            if (terminal) return;
+            if (loginState.Failed) return;
             if (loginChanged) client.Publish("Login", sample);
             if (matchEnded) client.Publish("MatchEnd", sample);
             if (sample.Gain != null) client.Publish("XpGain", sample);
