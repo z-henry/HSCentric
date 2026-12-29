@@ -35,12 +35,12 @@ namespace HSCentric
         internal bool Observe(Sample data, DateTime at)
         {
             bool dirty = false;
-            if (at >= GlobalAtUtc && data.Progress != null && data.Progress.TrackId > 0 && data.Progress.MaxLevel >= data.Progress.Level &&
-                data.Progress.MaxLevel <= 10000 && data.Progress.Level > 0)
+            var p = data.Progress;
+            if (at >= GlobalAtUtc && p != null && Progress.ValidLevel(p.TrackId, p.Level, p.MaxLevel))
             {
-                dirty = GlobalId != data.Progress.TrackId || GlobalMax != data.Progress.MaxLevel;
-                GlobalId = data.Progress.TrackId;
-                GlobalMax = data.Progress.MaxLevel;
+                dirty = GlobalId != p.TrackId || GlobalMax != p.MaxLevel;
+                GlobalId = p.TrackId;
+                GlobalMax = p.MaxLevel;
                 GlobalAtUtc = at;
             }
             var evt = data.EventTrack;
@@ -80,10 +80,15 @@ namespace HSCentric
         internal RewardDecision Decide(HSUnit unit, RewardCalendar.Snapshot calendar, DateTime now)
         {
             if (!unit.RewardSleep) return RewardDecision.Run("正常调度");
-            var level = unit.XP.Level;
-            // Older configs only know the global level and its verified checkpoint.
-            if (level > 0 && level < (GlobalMax > 0 ? GlobalMax : 400) &&
-                (GlobalId > 0 || unit.DailyStats.Checkpoint != null))
+            // A saved display level alone cannot establish completion. Older probes persisted
+            // a verified XP checkpoint but had no hard cap field.
+            var checkpoint = unit.DailyStats.Checkpoint;
+            int trackId = GlobalId == 0 ? checkpoint?.TrackId ?? 0 : GlobalId;
+            int cap = GlobalId == 0 ? 400 : GlobalMax;
+            int level = unit.XP.Level;
+            if (!Progress.ValidLevel(trackId, level, cap) || (checkpoint != null && checkpoint.TrackId != trackId))
+                return RewardDecision.Run("主战令等级未确认，按时段运行");
+            if (level < cap)
                 return RewardDecision.Run("主战令未满级");
 
             var current = Current(now);
@@ -104,7 +109,6 @@ namespace HSCentric
                     return RewardDecision.Wake("国服公告 · " + news.Name);
             }
             if (current != null) return RewardDecision.Sleep("主战令和活动通行证已满级");
-            if (GlobalId == 0 && unit.DailyStats.Checkpoint == null) return RewardDecision.Sleep("尚无已确认的战令记录");
             return RewardDecision.Sleep(calendar.Fresh(now) ? "未确认有新的奖励路线" : "等待可靠的活动日历");
         }
 
@@ -123,7 +127,7 @@ namespace HSCentric
                 battlegrounds && (!session.LobbyHeld || session.Scene != "BACON")) return false;
             var p = session.Progress;
             var evt = session.EventTrack;
-            return p != null && p.MaxLevel > 0 && p.Level == p.MaxLevel &&
+            return p != null && Progress.AtCap(p.TrackId, p.Level, p.MaxLevel) &&
                 evt?.ValidAt(utc) == true && (evt.State == "None" || evt.State == "Active" && evt.Level >= evt.MaxLevel);
         }
     }

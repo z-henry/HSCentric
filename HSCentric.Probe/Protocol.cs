@@ -95,6 +95,12 @@ namespace HSCentric.Probe
 
     internal sealed class Progress
     {
+        internal static bool ValidLevel(int trackId, int level, int cap) =>
+            trackId > 0 && level > 0 && level <= cap && cap <= 10000;
+
+        internal static bool AtCap(int trackId, int level, int cap) =>
+            level == cap && ValidLevel(trackId, level, cap);
+
         public int TrackId { get; set; }
         public int Level { get; set; }
         public int MaxLevel { get; set; }

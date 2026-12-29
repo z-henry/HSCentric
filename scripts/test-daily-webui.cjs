@@ -130,6 +130,11 @@ async function stop() {
   await page.locator('[name="hsPath"]').fill('D:\\synthetic\\browser-edited.exe'); await page.locator('#editor-save').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   check('existing editor still saves through new layout', (await api('/accounts/daily-test-0')).hsPath.includes('browser-edited'));
   check('toggle limited to selected account', (await api('/accounts/daily-test-0')).rewardSleep && !(await api('/accounts/daily-test-1')).rewardSleep);
+  await api('/accounts/daily-test-0/actions', 'POST', { action: 'enable' });
+  const unknown = (await api('/state')).accounts.find(a => a.id === 'daily-test-0');
+  check('old level alone never blocks normal scheduled work', unknown.enable && !unknown.sleeping &&
+    ['等待启动', '等待时段'].includes(unknown.status) && unknown.rewardReason.includes('未确认'));
+  await page.waitForFunction(() => document.querySelector('.account-facts').textContent.includes('主战令等级未确认，按时段运行'));
   // Simulate a running game only in the browser. The isolated backend remains in safe mode.
   let connected = true;
   await page.route('**/api/state', async route => {

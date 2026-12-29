@@ -5,12 +5,12 @@ using Blizzard.GameService.SDK.Client.Integration;
 using HarmonyLib;
 using PegasusUtil;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.1.0")]
 
 namespace HSCentric.Probe
 {
-    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.1.0")]
+    [BepInPlugin("local.hscentric.probe", "HSCentric.Probe", "1.1.1")]
     [BepInProcess("Hearthstone.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
@@ -180,22 +180,25 @@ namespace HSCentric.Probe
         {
             heldUntil = 0;
             if (!client.RewardSleep) return false;
-            nextEventRead = nextReport = 0;
+            bool full = false;
             try
             {
-                var global = Hearthstone.Progression.RewardTrackManager.Get()?
-                    .GetRewardTrack(Assets.Global.RewardTrackType.GLOBAL);
+                var rewards = Hearthstone.Progression.RewardTrackManager.Get();
+                if (rewards?.HasReceivedRewardTracksFromServer != true) return false;
+                var global = rewards.GetRewardTrack(Assets.Global.RewardTrackType.GLOBAL);
                 var model = global?.TrackDataModel;
-                if (model != null && model.Level > 0 && model.Level <
-                    (model.LevelHardCap > 0 ? model.LevelHardCap : track.GlobalMax)) return false;
+                if (model == null || model.Expired || !global.IsValid) return false;
+                full = Progress.AtCap(global.RewardTrackId, model.Level, track.GlobalCap(global.RewardTrackId, model.LevelHardCap));
+                if (!full) return false;
+                nextEventRead = nextReport = 0;
                 var active = TrackReader.ReadEvent(false);
                 if (active?.State == "Active" && active.Level < active.MaxLevel) return false;
-                var evt = Hearthstone.Progression.RewardTrackManager.Get()?.GetCurrentEventRewardTrack();
-                if (global?.IsRewardClaimPending == true || evt?.IsRewardClaimPending == true) return true;
+                var evt = rewards.GetCurrentEventRewardTrack();
+                if (global.IsRewardClaimPending || evt?.IsRewardClaimPending == true) return true;
                 heldUntil = clock.ElapsedMilliseconds + 4500;
             }
             catch (Exception ex) { Warn(ex); }
-            return true;
+            return full;
         }
 
         private void Update()

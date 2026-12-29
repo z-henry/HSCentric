@@ -8,7 +8,10 @@ namespace HSCentric.Probe
     internal sealed class TrackReader
     {
         private readonly TrackAccumulator tracker = new TrackAccumulator();
-        internal int GlobalMax { get; private set; }
+        private int globalMax;
+
+        internal int GlobalCap(int trackId, int hardCap) =>
+            hardCap > 0 ? hardCap : tracker.TrackId == trackId ? globalMax : 0;
 
         internal void Observe(RewardTrackXpNotification notification)
         {
@@ -35,17 +38,17 @@ namespace HSCentric.Probe
             latest = null;
             var reward = RewardTrackManager.Get()?.GetRewardTrack(Assets.Global.RewardTrackType.GLOBAL);
             var model = reward?.TrackDataModel;
-            if (model == null || !reward.IsValid || reward.RewardTrackId <= 0 || model.Level <= 0) return null;
+            if (model == null || model.Expired || !reward.IsValid || reward.RewardTrackId <= 0 || model.Level <= 0) return null;
             if (tracker.TrackId != reward.RewardTrackId)
             {
                 var levels = global::GameUtils.GetRewardTrackLevelsForRewardTrack(reward.RewardTrackId);
                 if (levels == null || levels.Count == 0) return null;
                 tracker.Load(reward.RewardTrackId, levels.ConvertAll(record => record.XpNeeded).ToArray());
                 if (tracker.TrackId != reward.RewardTrackId) return null;
-                GlobalMax = levels.Count;
+                globalMax = levels.Count;
             }
             var p = tracker.Read(model.Level, model.Xp, model.XpNeeded, out latest);
-            if (p != null) p.MaxLevel = model.LevelHardCap > 0 ? model.LevelHardCap : GlobalMax;
+            if (p != null) p.MaxLevel = GlobalCap(reward.RewardTrackId, model.LevelHardCap);
             return p;
         }
 

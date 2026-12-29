@@ -82,7 +82,7 @@
           <label>HSMod 端口<input name="hsModPort" type="number" min="1" max="65535" required value="58744"></label>
           <label class="check-label"><input name="enable" type="checkbox">启用此账号的自动调度</label>
           <div class="wide"><label class="check-label"><input name="rewardSleep" type="checkbox" aria-describedby="reward-sleep-help">战令满级自动休眠</label>
-            <p class="field-help" id="reward-sleep-help">主战令满级且没有未完成的活动通行证时休眠。确认新活动或主战令更新后按时段恢复，休眠期间只查公告。</p></div>
+            <p class="field-help" id="reward-sleep-help">主战令等级未确认或未满级时按时段运行。确认主战令满级且没有未完成的活动通行证时休眠，确认新活动或主战令更新后按时段恢复。</p></div>
         </div></fieldset>
         <fieldset><legend>每日编排</legend><p class="field-help">停止时间早于开始时间表示跨日；相邻时段可首尾衔接。</p><div id="draft-tasks"></div><button type="button" id="task-add">添加时段</button></fieldset>
         <fieldset><legend>达标后切换</legend><label class="check-label"><input type="checkbox" name="switchTask">达到现有满级、PVP 或传说条件后，切换到替代模式</label><div class="special-row"><span id="special-summary">未设置替代模式</span><button type="button" id="special-edit">设置替代模式</button><button type="button" id="special-clear" class="quiet">清除</button></div></fieldset>

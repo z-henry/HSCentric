@@ -38,7 +38,7 @@ function nextEvent(a) {
   if (!e) return '';
   const source = /^\d{5,10}$/.test(e.newsId)
     ? `<a href="https://hs.blizzard.cn/news/${e.newsId}/index.html" target="_blank" rel="noreferrer">国服公告</a>` : '游戏日历';
-  return `<span class="reward-info">下期活动 <strong>${escape(e.name)} · ${escape(stamp(e.startUtc))}</strong> · ${source}${e.newsId ? '（预计恢复时间）' : ''}</span>`;
+  return `<span class="reward-info">下期活动 <strong>${escape(e.name)} · ${escape(stamp(e.startUtc))}</strong> · ${source}${e.newsId && a.sleeping ? '（预计恢复时间）' : ''}</span>`;
 }
 function renderState(a) {
   const kind = a.pauseKind === 'suspended' ? 'suspended' : a.pauseKind === 'manual' ? 'manual' :

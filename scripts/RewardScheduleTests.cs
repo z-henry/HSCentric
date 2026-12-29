@@ -96,15 +96,57 @@ internal static class RewardScheduleTests
         }
     }
 
+    private static void Unconfirmed(RewardCalendar.Snapshot cal)
+    {
+        var unit = new HSUnit { Enable = true, RewardSleep = true, XP = new RewardXP { Level = 26, ProgressXP = 415 } };
+        var history = unit.Rewards;
+        history.LastWakeUtc = Day;
+        void Normal(string reason)
+        {
+            var decision = history.Decide(unit, cal, Day);
+            Check(decision.Allowed && !decision.Consume && decision.Reason.Contains("未确认"), reason);
+        }
+        Normal("legacy 26 + 415 without checkpoint follows normal hours");
+        history.Event = Current(5);
+        Normal("completed event cannot put an unknown global track to sleep");
+        history.LastWakeUtc = Day.AddDays(-14);
+        history.Event = null;
+        Normal("unconfirmed level does not spend a public wake");
+        history.Next = Current(1);
+        Normal("unconfirmed level does not spend a game calendar wake");
+        history.Next = null;
+        unit.XP.Level = 400;
+        Normal("displayed 400 alone does not confirm the cap");
+        unit.DailyStats.Checkpoint = new XpCheckpoint { TrackId = 188, Counted = new Sources() };
+        history.LastWakeUtc = Day;
+        Check(!history.Decide(unit, cal, Day).Allowed, "legacy verified level at cap still sleeps");
+        unit.XP.Level = 399;
+        Check(history.Decide(unit, cal, Day).Allowed, "legacy verified level below cap follows schedule");
+        history.GlobalId = 190;
+        history.GlobalMax = 399;
+        Normal("different track checkpoint cannot confirm the cap");
+        unit.DailyStats.Checkpoint = null;
+        history.GlobalMax = 0;
+        Normal("missing cap for a new track is unconfirmed");
+        history.GlobalMax = 400;
+        unit.XP.Level = 0;
+        Normal("zero level follows normal hours");
+        unit.XP.Level = 401;
+        Normal("impossible level above cap follows normal hours");
+        Check(!Progress.AtCap(0, 400, 400) && !Progress.AtCap(188, 0, 0) &&
+            !Progress.AtCap(188, 400, 450) && Progress.AtCap(188, 450, 450), "live cap check requires a valid track and exact level");
+    }
+
     private static void Run()
     {
         var cal = Calendar();
         Refresh(cal);
+        Unconfirmed(cal);
         var a = new HSUnit { Enable = true, XP = new RewardXP { Level = 400 } };
         var h = a.Rewards;
         Check(!a.RewardSleep && h.Decide(a, cal, Day).Allowed, "off by default");
         a.RewardSleep = true;
-        Check(!h.Decide(a, cal, Day).Allowed, "missing account evidence never launches");
+        Check(h.Decide(a, cal, Day).Allowed, "unverified saved level allows ordinary scheduled work");
         var p = new Progress { TrackId = 188, Level = 400, MaxLevel = 400, XpRequired = 1500, SessionXp = new Sources() };
         var sample = new Sample { Login = "LoggedIn", Progress = p, EventTrack = new EventTrack { State = "None" } };
         h.Observe(sample, Day);
@@ -155,6 +197,13 @@ internal static class RewardScheduleTests
         Check(!RewardHistory.CanStop(session, true, Day), "wait for claims");
         session.LobbyHeld = true;
         Check(RewardHistory.CanStop(session, true, Day), "confirmed safe lobby stop");
+        session.Progress = null;
+        Check(!RewardHistory.CanStop(session, true, Day), "missing main track never stops an enabled account");
+        session.Progress = new Progress { Level = 400, MaxLevel = 400 };
+        Check(!RewardHistory.CanStop(session, true, Day), "unconfirmed track cannot cause a lobby stop");
+        session.Progress = new Progress { TrackId = 188, Level = 26, MaxLevel = 400 };
+        Check(!RewardHistory.CanStop(session, true, Day), "finished event does not stop an unfinished main track");
+        session.Progress = p;
         Check(!RewardHistory.CanStop(session, true, Day.AddSeconds(30)), "stale lobby cannot stop");
         session.EventTrack = null;
         Check(!RewardHistory.CanStop(session, true, Day), "missing event sample is unknown");
